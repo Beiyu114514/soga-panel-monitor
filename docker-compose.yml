@@ -1,0 +1,29 @@
+services:
+  soga-monitor:
+    build: .
+    image: soga-monitor:latest
+    container_name: soga-monitor
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    env_file:
+      - .env.local
+    environment:
+      NODE_ENV: production
+      SOGA_DB_PATH: /data/soga-monitor.db
+      SOGA_TRACKER_LIST: /app/trackers/public-domains.txt
+    volumes:
+      - soga-data:/data
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/api/health?live=1').then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+volumes:
+  soga-data:

@@ -1,0 +1,106 @@
+import { describe, expect, it } from "vitest";
+import {
+  domainSuffixes,
+  isValidDomain,
+  normalizeDomain,
+  parseDomainList,
+  riskLevel,
+  scoreRisk,
+  type RiskInput,
+} from "@/lib/shared/risk";
+
+function input(patch: Partial<RiskInput> = {}): RiskInput {
+  return {
+    connections: 100,
+    trackerConnections: 10,
+    trackerDomains: 2,
+    distinctHosts: 20,
+    up: 1024,
+    down: 1024 * 1024,
+    ...patch,
+  };
+}
+
+describe("scoreRisk", () => {
+  it("scores zero when no tracker domain is matched", () => {
+    const r = scoreRisk(input({ trackerConnections: 0, trackerDomains: 0 }));
+    expect(r.score).toBe(0);
+    expect(r.level).toBe("normal");
+    expect(r.trackerShare).toBe(0);
+    expect(r.reasons).toHaveLength(0);
+  });
+
+  it("produces a bounded score with an explainable breakdown", () => {
+    const r = scoreRisk(input());
+    expect(r.score).toBeGreaterThan(0);
+    expect(r.score).toBeLessThanOrEqual(100);
+    expect(r.breakdown).toHaveLength(7);
+    expect(Math.round(r.breakdown.reduce((a, b) => a + b.score, 0))).toBe(r.score);
+    expect(r.reasons.some((x) => x.code === "tracker")).toBe(true);
+    expect(r.trackerShare).toBeCloseTo(0.1);
+  });
+
+  it("caps at 100 for heavy, diverse tracker traffic", () => {
+    const r = scoreRisk(
+      input({
+        connections: 40_000,
+        trackerConnections: 40_000,
+        trackerDomains: 60,
+        distinctHosts: 500,
+        up: 100 * 1024 * 1024,
+        down: 1024 * 1024,
+        categories: { malware: 100, phishing: 50 },
+      }),
+    );
+    expect(r.score).toBe(100);
+    expect(r.level).toBe("critical");
+    expect(r.reasons.some((x) => x.code === "category")).toBe(true);
+    expect(r.reasons.some((x) => x.code === "upload")).toBe(true);
+  });
+
+  it("does not count tracker connections above total connections for share", () => {
+    const r = scoreRisk(input({ connections: 2, trackerConnections: 9, trackerDomains: 1 }));
+    expect(r.trackerShare).toBe(1);
+    expect(r.score).toBeLessThanOrEqual(100);
+  });
+
+  it("classifies levels at the documented thresholds", () => {
+    expect(riskLevel(0)).toBe("normal");
+    expect(riskLevel(1)).toBe("low");
+    expect(riskLevel(30)).toBe("medium");
+    expect(riskLevel(55)).toBe("high");
+    expect(riskLevel(80)).toBe("critical");
+  });
+});
+
+describe("domain helpers", () => {
+  it("normalises hosts and validates domains", () => {
+    expect(normalizeDomain("  WWW.Example.COM.:443 ")).toBe("www.example.com");
+    expect(isValidDomain("example.com")).toBe(true);
+    expect(isValidDomain("a.b-c.example")).toBe(true);
+    expect(isValidDomain("localhost")).toBe(false);
+    expect(isValidDomain("bad_domain.com")).toBe(false);
+  });
+
+  it("returns suffix candidates from most to least specific", () => {
+    expect(domainSuffixes("a.b.example.com")).toEqual(["a.b.example.com", "b.example.com", "example.com"]);
+    expect(domainSuffixes("example.com")).toEqual(["example.com"]);
+  });
+
+  it("parses hosts files, comments and optional categories", () => {
+    const list = parseDomainList(`
+# comment
+0.0.0.0 ads.example.com
+127.0.0.1 tracker.example.net,analytics
+plain.example.org
+bad line with spaces
+plain.example.org
+invalid
+    `);
+    expect(list).toEqual([
+      { domain: "ads.example.com", category: undefined },
+      { domain: "tracker.example.net", category: "analytics" },
+      { domain: "plain.example.org", category: undefined },
+    ]);
+  });
+});

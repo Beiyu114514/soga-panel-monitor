@@ -1,0 +1,139 @@
+"use client";
+
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { apiGet, apiPost } from "@/lib/client/api";
+import { usePrefs } from "@/components/prefs";
+import type {
+  AccessResponseDTO,
+  AwarenessDTO,
+  CollectorRunDTO,
+  HealthDTO,
+  InventoryDTO,
+  NodeDetailDTO,
+  OverviewDTO,
+  McpProbeDTO,
+  McpSettingsViewDTO,
+  RangeKey,
+  StorageDTO,
+} from "@/lib/shared/dto";
+
+
+export function useOverview() {
+  const { refreshMs } = usePrefs();
+  return useQuery({
+    queryKey: ["overview"],
+    queryFn: ({ signal }) => apiGet<OverviewDTO>("/api/overview", signal),
+    refetchInterval: refreshMs,
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useNodeDetail(id: number, range: RangeKey) {
+  const { refreshMs } = usePrefs();
+  return useQuery({
+    queryKey: ["node", id, range],
+    queryFn: ({ signal }) => apiGet<NodeDetailDTO>(`/api/nodes/${id}?range=${range}`, signal),
+    refetchInterval: refreshMs,
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useAccess(search: string) {
+  const qs = search.startsWith("?") ? search : `?${search}`;
+  return useQuery({
+    queryKey: ["access", qs],
+    queryFn: ({ signal }) => apiGet<AccessResponseDTO>(`/api/access${qs}`, signal),
+    staleTime: 60_000,
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useInventory() {
+  return useQuery({
+    queryKey: ["inventory"],
+    queryFn: ({ signal }) => apiGet<InventoryDTO>("/api/inventory", signal),
+    staleTime: 120_000,
+    refetchInterval: 300_000,
+  });
+}
+
+export function useAwareness(search: string) {
+  const { refreshMs } = usePrefs();
+  const qs = search.startsWith("?") ? search : `?${search}`;
+  return useQuery({
+    queryKey: ["awareness", qs],
+    queryFn: ({ signal }) => apiGet<AwarenessDTO>(`/api/awareness${qs}`, signal),
+    refetchInterval: refreshMs,
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useStorage() {
+  return useQuery({
+    queryKey: ["storage"],
+    queryFn: ({ signal }) => apiGet<StorageDTO>("/api/storage", signal),
+    staleTime: 15_000,
+    refetchInterval: 60_000,
+  });
+}
+
+export function useCollectorRun() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (minutes: number) => apiPost<CollectorRunDTO>("/api/collector/run", { minutes }),
+    onSettled: async () => {
+      await qc.invalidateQueries();
+    },
+  });
+}
+
+export function useMcpSettings() {
+  return useQuery({
+    queryKey: ["mcp-settings"],
+    queryFn: ({ signal }) => apiGet<McpSettingsViewDTO>("/api/settings/mcp", signal),
+    staleTime: 10_000,
+  });
+}
+
+export type McpSettingsInput = { url: string; credential: string | null; action?: "save" | "probe" | "clear" };
+
+export function useMcpSettingsSave() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: McpSettingsInput) =>
+      apiPost<{ ok: boolean; saved?: { url: string; credentialSet: boolean }; settings: McpSettingsViewDTO }>(
+        "/api/settings/mcp",
+        { ...input, action: input.action ?? "save" },
+      ),
+    onSettled: async () => {
+      await qc.invalidateQueries();
+    },
+  });
+}
+
+export function useMcpProbe() {
+  return useMutation({
+    mutationFn: (input: { url: string; credential: string | null }) =>
+      apiPost<McpProbeDTO>("/api/settings/mcp", { ...input, action: "probe" }),
+  });
+}
+
+export function useHealth() {
+  return useQuery({
+    queryKey: ["health"],
+    queryFn: ({ signal }) => apiGet<HealthDTO>("/api/health", signal),
+    staleTime: 30_000,
+  });
+}
+
+export function useRefreshAll() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async () => {
+      await apiPost<{ ok: boolean }>("/api/refresh");
+    },
+    onSettled: async () => {
+      await qc.invalidateQueries();
+    },
+  });
+}

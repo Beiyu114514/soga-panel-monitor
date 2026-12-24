@@ -1,0 +1,284 @@
+/**
+ * Pure risk scoring and tracker-domain helpers shared by server and UI.
+ * The model is intentionally simple, explainable and bounded to 0-100.
+ */
+
+export type TrackerCategory =
+  | "ads"
+  | "analytics"
+  | "attribution"
+  | "telemetry"
+  | "blocklist"
+  | "malware"
+  | "phishing"
+  | "suspected"
+  | "other";
+
+export const TRACKER_CATEGORY_LABEL: Record<TrackerCategory, string> = {
+  ads: "广告",
+  analytics: "统计分析",
+  attribution: "归因",
+  telemetry: "遥测/崩溃",
+  blocklist: "公开域名库",
+  malware: "恶意软件",
+  phishing: "钓鱼",
+  suspected: "疑似追踪",
+  other: "其他",
+};
+
+export function isTrackerCategory(c: string): boolean {
+  return c !== "other" && c in TRACKER_CATEGORY_LABEL;
+}
+
+export type RiskLevel = "critical" | "high" | "medium" | "low" | "normal";
+
+export function riskLevel(score: number): RiskLevel {
+  if (score >= 80) return "critical";
+  if (score >= 55) return "high";
+  if (score >= 30) return "medium";
+  if (score > 0) return "low";
+  return "normal";
+}
+
+export const RISK_LEVEL_LABEL: Record<RiskLevel, string> = {
+  critical: "严重",
+  high: "高风险",
+  medium: "中风险",
+  low: "低风险",
+  normal: "正常",
+};
+
+export type RiskInput = {
+  /** sampled connections in the window */
+  connections: number;
+  /** sampled connections whose host matched the tracker/block list */
+  trackerConnections: number;
+  /** distinct tracker domains matched (sampled) */
+  trackerDomains: number;
+  /** distinct hosts contacted (sampled) */
+  distinctHosts: number;
+  up: number;
+  down: number;
+  /** tracker connections grouped by category (optional) */
+  categories?: Partial<Record<TrackerCategory, number>>;
+};
+
+export type RiskBreakdownItem = {
+  key: string;
+  label: string;
+  score: number;
+  max: number;
+  detail: string;
+};
+
+export type RiskReason = {
+  code: "tracker" | "category" | "volume" | "hosts" | "upload";
+  label: string;
+  detail: string;
+  weight: number;
+  tone: "bad" | "warn" | "info";
+};
+
+export type RiskResult = {
+  score: number;
+  level: RiskLevel;
+  trackerShare: number;
+  breakdown: RiskBreakdownItem[];
+  reasons: RiskReason[];
+};
+
+function safe(n: number): number {
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+export function scoreRisk(input: RiskInput): RiskResult {
+  const conns = safe(input.connections);
+  const trackerConns = safe(input.trackerConnections);
+  const trackerDomains = safe(input.trackerDomains);
+  const hosts = safe(input.distinctHosts);
+  const up = safe(input.up);
+  const down = safe(input.down);
+  const trackerShare = conns > 0 ? Math.min(1, trackerConns / conns) : 0;
+
+  const highRiskCategoryConns =
+    safe(input.categories?.malware ?? 0) + safe(input.categories?.phishing ?? 0);
+  const categoryScore = highRiskCategoryConns > 0 ? 5 : 0;
+  // Non-tracker signals only amplify an existing tracker signal: a busy user
+  // with no tracker hits is not "risky" in this model.
+  const hasSignal = trackerConns > 0 || categoryScore > 0;
+
+  const trackerVolume = trackerConns > 0 ? Math.min(35, 8 + 12 * Math.log10(1 + trackerConns)) : 0;
+  const trackerDiversity = Math.min(20, trackerDomains * 5);
+  const trackerShareScore = Math.round(trackerShare * 15);
+  const connectionVolume = hasSignal ? Math.min(10, Math.log10(1 + conns) * 2.5) : 0;
+  const hostDiversity = hasSignal ? Math.min(10, hosts / 5) : 0;
+  const upload = hasSignal && up > 1_048_576 && down > 0 && up > down ? 5 : 0;
+
+  const breakdown: RiskBreakdownItem[] = [
+    {
+      key: "trackerVolume",
+      label: "追踪连接量",
+      score: Math.round(trackerVolume),
+      max: 35,
+      detail: trackerConns > 0 ? `采样 ${trackerConns.toLocaleString("en-US")} 次命中` : "未命中追踪域名",
+    },
+    {
+      key: "trackerDiversity",
+      label: "追踪域名数",
+      score: Math.round(trackerDiversity),
+      max: 20,
+      detail: `${trackerDomains.toLocaleString("en-US")} 个不同域名`,
+    },
+    {
+      key: "trackerShare",
+      label: "追踪占比",
+      score: trackerShareScore,
+      max: 15,
+      detail: conns > 0 ? `${(trackerShare * 100).toFixed(1)}% 的采样连接` : "无采样连接",
+    },
+    {
+      key: "connectionVolume",
+      label: "连接量",
+      score: Math.round(connectionVolume * 10) / 10,
+      max: 10,
+      detail: `采样 ${conns.toLocaleString("en-US")} 次连接`,
+    },
+    {
+      key: "hostDiversity",
+      label: "域名分散度",
+      score: Math.round(hostDiversity * 10) / 10,
+      max: 10,
+      detail: `${hosts.toLocaleString("en-US")} 个不同主机`,
+    },
+    {
+      key: "upload",
+      label: "上行占比",
+      score: upload,
+      max: 5,
+      detail: upload > 0 ? "上行字节超过下行且大于 1 MiB" : "未见明显上行异常",
+    },
+    {
+      key: "category",
+      label: "高风险类别",
+      score: categoryScore,
+      max: 5,
+      detail: highRiskCategoryConns > 0 ? `恶意/钓鱼域名命中 ${highRiskCategoryConns} 次` : "未命中恶意/钓鱼类别",
+    },
+  ];
+
+  const rawTotal = breakdown.reduce((sum, b) => sum + b.score, 0);
+  const score = Math.max(0, Math.min(100, Math.round(rawTotal)));
+
+  const reasons: RiskReason[] = [];
+  if (trackerConns > 0) {
+    const w = Math.round(trackerVolume + trackerDiversity + trackerShareScore);
+    reasons.push({
+      code: "tracker",
+      label: "追踪/广告域名",
+      detail: `命中公开域名库 ${trackerDomains} 个域名 · 采样连接 ${trackerConns} 次 · 占比 ${(trackerShare * 100).toFixed(1)}%`,
+      weight: w,
+      tone: "bad",
+    });
+  }
+  if (highRiskCategoryConns > 0) {
+    reasons.push({
+      code: "category",
+      label: "恶意/钓鱼类别",
+      detail: `高风险类别命中 ${highRiskCategoryConns} 次，建议优先核查`,
+      weight: categoryScore,
+      tone: "bad",
+    });
+  }
+  if (conns >= 20 && connectionVolume > 0) {
+    reasons.push({
+      code: "volume",
+      label: "高频连接",
+      detail: `窗口内采样 ${conns.toLocaleString("en-US")} 次连接`,
+      weight: Math.round(connectionVolume),
+      tone: "warn",
+    });
+  }
+  if (hosts >= 10 && hostDiversity > 0) {
+    reasons.push({
+      code: "hosts",
+      label: "域名分散",
+      detail: `窗口内访问 ${hosts.toLocaleString("en-US")} 个不同主机`,
+      weight: Math.round(hostDiversity),
+      tone: "info",
+    });
+  }
+  if (upload > 0) {
+    reasons.push({
+      code: "upload",
+      label: "上行异常",
+      detail: "上行字节大于下行且超过 1 MiB",
+      weight: upload,
+      tone: "warn",
+    });
+  }
+
+  return { score, level: riskLevel(score), trackerShare, breakdown, reasons };
+}
+
+export type RiskPriority = {
+  /** "多 Tracker · 优先核查" when several tracker signals pile up in the recent 10 minutes */
+  manyTrackers: boolean;
+  /** top tracker domain matched in the window */
+  topTrackerDomain: string | null;
+};
+
+export function riskPriority(input: {
+  trackerDomains: number;
+  trackerConnections: number;
+  peakScore10m: number;
+}): RiskPriority {
+  return {
+    manyTrackers: input.trackerDomains >= 3 || input.trackerConnections >= 50 || input.peakScore10m >= 80,
+    topTrackerDomain: null,
+  };
+}
+
+// ── Domain list parsing / normalisation ─────────────────────────────────────
+
+const DOMAIN_RE = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/;
+
+export function normalizeDomain(raw: string): string {
+  return raw.trim().toLowerCase().replace(/:\d+$/, "").replace(/\.$/, "");
+}
+
+export function isValidDomain(d: string): boolean {
+  return d.length <= 253 && DOMAIN_RE.test(d);
+}
+
+export type ParsedDomain = { domain: string; category?: TrackerCategory };
+
+/** Parse a domain list file: one domain per line, optional `,category`, hosts-file lines allowed. */
+export function parseDomainList(text: string): ParsedDomain[] {
+  const seen = new Set<string>();
+  const out: ParsedDomain[] = [];
+  for (const rawLine of text.split(/\r?\n/)) {
+    let line = rawLine.trim();
+    if (!line || line.startsWith("#") || line.startsWith("//")) continue;
+    line = line.replace(/^(?:0\.0\.0\.0|127\.0\.0\.1|::)\s+/, "");
+    const [hostPart, catPart] = line.split(/[,\s]+/);
+    const domain = normalizeDomain(hostPart ?? "");
+    if (!isValidDomain(domain) || seen.has(domain)) continue;
+    seen.add(domain);
+    const cat = catPart?.trim().toLowerCase();
+    const category =
+      cat && cat in TRACKER_CATEGORY_LABEL && cat !== "other" ? (cat as TrackerCategory) : undefined;
+    out.push({ domain, category });
+  }
+  return out;
+}
+
+/** All parent suffixes of a host, from the full host up to the 2-label domain. */
+export function domainSuffixes(host: string): string[] {
+  const h = normalizeDomain(host);
+  if (!h) return [];
+  const parts = h.split(".");
+  if (parts.length < 2) return [h];
+  const out: string[] = [];
+  for (let i = 0; i <= parts.length - 2; i++) out.push(parts.slice(i).join("."));
+  return out;
+}

@@ -1,0 +1,12 @@
+node_modules
+.next
+.git
+.env.local
+.env.*.local
+screenshots
+scripts
+tests
+*.md
+# local SQLite history / runtime data
+data/*.db
+data/*.db-*
