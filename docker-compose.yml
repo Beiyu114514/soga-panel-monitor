@@ -11,7 +11,8 @@ services:
     environment:
       NODE_ENV: production
       SOGA_DB_PATH: /data/soga-monitor.db
-      SOGA_TRACKER_LIST: /app/trackers/public-domains.txt
+      SOGA_TRACKER_LIST: /data/public-domains.txt
+      SOGA_TRACKER_SEED: /app/trackers/public-domains.txt
     volumes:
       - soga-data:/data
     healthcheck:

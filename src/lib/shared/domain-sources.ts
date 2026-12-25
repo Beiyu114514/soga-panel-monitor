@@ -187,7 +187,7 @@ export const DOMAIN_SOURCES: DomainSourceDef[] = [
   {
     id: "card3ds-builtin",
     name: "内置卡组织 / 3DS 规则",
-    projectUrl: "https://github.com/cloudipsp/all_banks_ips",
+    projectUrl: "src/lib/shared/card3ds-domains.ts",
     license: "内置规则",
     category: "card3ds",
     files: [],

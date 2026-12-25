@@ -43,6 +43,15 @@ describe("behavior risk events", () => {
     const normal = { connections: 100, up: 10 * 1024 * 1024, down: 500 * 1024 * 1024 };
     expect(btPtScore(normal)).toBeLessThan(BEHAVIOR_THRESHOLDS.btPtScore);
     expect(detectBehaviorEvents(normal).map((e) => e.category)).not.toContain("bt_pt");
+
+    // Few connections or low upload volume should not trigger bt_pt even when btPtScore >= 70.
+    const tooFewConns = { connections: 5, up: 100 * 1024 * 1024, down: 10 * 1024 * 1024 };
+    expect(btPtScore(tooFewConns)).toBeGreaterThanOrEqual(BEHAVIOR_THRESHOLDS.btPtScore);
+    expect(detectBehaviorEvents(tooFewConns).map((e) => e.category)).not.toContain("bt_pt");
+
+    const tooLittleUp = { connections: 99, up: 5 * 1024 * 1024, down: 1024 * 1024 };
+    expect(btPtScore(tooLittleUp)).toBeGreaterThanOrEqual(BEHAVIOR_THRESHOLDS.btPtScore);
+    expect(detectBehaviorEvents(tooLittleUp).map((e) => e.category)).not.toContain("bt_pt");
   });
 
   it("caps combined behavior event score", () => {

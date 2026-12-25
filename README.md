@@ -71,7 +71,8 @@ node scripts/demo/start-demo.mjs --seed     # 重建 72 小时合成历史
 | `TRUST_PROXY_HOPS` | 否 | 登录限速可信反向代理层数；默认 `0`（直连模式，忽略 `X-Forwarded-For` / `X-Real-IP` 防伪造绕过），单层反代设为 `1` |
 | `NEXT_PUBLIC_TZ` | 否 | 展示时区，默认 `Asia/Shanghai` |
 | `SOGA_DB_PATH` | 否 | SQLite 文件路径，默认 `./data/soga-monitor.db`；Docker 镜像为 `/data/soga-monitor.db` |
-| `SOGA_TRACKER_LIST` | 否 | 公开域名库文件，默认 `./data/public-domains.txt`；Docker 镜像为 `/app/trackers/public-domains.txt` |
+| `SOGA_TRACKER_LIST` | 否 | 公开域名库文件，默认 `./data/public-domains.txt`；Docker 镜像为持久化卷 `/data/public-domains.txt` |
+| `SOGA_TRACKER_SEED` | 否 | 仅当 `SOGA_TRACKER_LIST` 尚不存在时用于初始化的种子文件；Docker 镜像默认 `/app/trackers/public-domains.txt` |
 | `COLLECTOR_ENABLED` | 否 | 设为 `0` 关闭后台采集（页面仍可读取已有历史） |
 | `COLLECTOR_INTERVAL_SEC` | 否 | 采集目标周期，默认 `60`（秒） |
 | `HISTORY_RETENTION_HOURS` | 否 | 样本与分钟汇总保留时长，默认 `72`（3 天） |
@@ -137,7 +138,7 @@ docker compose up -d --build
 
 | 维度 | 上限 | 说明 |
 | --- | --- | --- |
-| 高风险连接量 | 35 | `8 + 12 × log10(1 + malicious/phishing/fraud/scam 采样连接数)`，封顶 35 |
+| 高风险连接量 | 35 | `8 + 12 × log10(1 + malware/phishing/fraud/scam/gambling 采样连接数)`，封顶 35 |
 | 高风险域名数 | 20 | 每个不同高风险域名 5 分，封顶 20（按 `malware` / `phishing` / `fraud` / `scam` / `gambling` 类别去重统计） |
 | 高风险占比 | 20 | 高风险连接 / 采样连接 × 20 |
 | 高风险类别 | 5 | 命中 `malware` / `phishing` / `fraud` / `scam` / `gambling` 类别 |
@@ -146,7 +147,7 @@ docker compose up -d --build
 | 连接量 | 5 | `1.25 × log10(1 + 采样连接数)`，封顶 5 |
 | 域名分散度 | 3 | 不同主机数 / 10，封顶 3 |
 | 上行异常 | 2 | 上行 > 下行且上行 > 1 MiB |
-| 行为高风险 | 40 | 按窗口采样命中以下任一类累计（封顶 40）：BT/PT 高分（评分 ≥70，见下）、大量连接（窗口内 ≥100 次采样）、疑似端口扫描（近 10 分钟 ≥12 个不同目标端口且 ≥12 次采样）、疑似 IP 扫描（近 10 分钟 ≥25 个不同目标 IP 且 ≥25 次采样） |
+| 行为高风险 | 40 | 按窗口采样命中以下任一类累计（封顶 40）：BT/PT 高分（评分 ≥70 且采样 ≥10 次、上行 ≥10 MiB、上行占比 ≥35%，见下）、大量连接（窗口内 ≥100 次采样）、疑似端口扫描（近 10 分钟 ≥12 个不同目标端口且 ≥12 次采样）、疑似 IP 扫描（近 10 分钟 ≥25 个不同目标 IP 且 ≥25 次采样） |
 
 没有追踪命中或行为高风险命中时非追踪类维度不计分（正常用户为 0）。高风险域名类别权重合计 80 分，普通公开域名库（广告/统计等）最多 10 分，避免高流量广告追踪盖过反诈/钓鱼/恶意软件命中；行为高风险 4 类（BT/PT 高分、大量连接、疑似端口扫描、疑似 IP 扫描）独立计分，总分封顶 100。**BT/PT 评分**由采样连接数（≤40）、上行占比（≥50% 加 40 / ≥35% 加 25 / ≥20% 加 10）和上行量（≥100 MiB 加 20 / ≥10 MiB 加 10）组成；扫描规则仅看所选范围末尾 10 分钟，避免把 24 小时/3 天窗口内正常 CDN 多 IP 访问误判为扫描。风险等级：≥80 严重、≥55 高风险、≥30 中风险、>0 低风险。**10 分钟最高分**是对最近 1 小时内每个 10 分钟滚动窗口重新计算评分的最大值（域名/主机去重数用分钟级最大值近似）；最近 10 分钟追踪域名 ≥3、追踪采样连接 ≥50、10 分钟最高分 ≥80 或命中行为高风险类别时标记“优先核查”。
 

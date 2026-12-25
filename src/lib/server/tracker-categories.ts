@@ -1,5 +1,4 @@
 import type { TrackerCategory } from "@/lib/shared/risk";
-import { CARD_3DS_DOMAINS } from "@/lib/shared/card3ds-domains";
 
 /**
  * Curated categories for well-known tracking / analytics / attribution domains.
@@ -91,6 +90,4 @@ export const CURATED_TRACKER_CATEGORIES: Record<string, TrackerCategory> = {
   "appcenter.ms": "telemetry",
   "instabug.com": "telemetry",
   "firebaselogging-pa.googleapis.com": "telemetry",
-  // card scheme / 3DS verification domains (informational, not high-risk)
-  ...Object.fromEntries(CARD_3DS_DOMAINS.map((domain) => [domain, "card3ds" as const])),
 };

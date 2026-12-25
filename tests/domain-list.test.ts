@@ -34,6 +34,8 @@ example.com,ignored-category
     const hosts = parseDomainListText(
       `
 127.0.0.1 localhost
+127.0.0.1 localhost.localdomain
+0.0.0.0 broadcasthost
 0.0.0.0 ads.example.com
 :: tracker.example.net
 0.0.0.0 ads.example.com
@@ -45,8 +47,11 @@ example.com,ignored-category
     const adblock = parseDomainListText(
       `
 ! header
+[Adblock Plus 2.0]
 ||ads.example.com^
 ||tracker.example.net^$third-party
+||disabled.example.net^$badfilter
+||disabled2.example.net^$third-party,badfilter
 @@||allow.example.com^
 example.com##.banner
 ||path.example.org/ads.js
@@ -57,14 +62,14 @@ example.com##.banner
     expect(adblock.domains).toEqual(["ads.example.com", "tracker.example.net"]);
 
     const json = parseDomainListText(
-      JSON.stringify({ blacklist: ["scam.example.com", "SCAM.example.com", "not a domain", "wallet.example.net"] }),
+      "\uFEFF" +
+        JSON.stringify({ blacklist: ["scam.example.com", "SCAM.example.com", "not a domain", "wallet.example.net"] }),
       "json",
     );
     expect(json.domains).toEqual(["scam.example.com", "wallet.example.net"]);
 
     const csv = parseDomainListText(
-      `
-"0eaf.cardinalcommerce.com","443","ae","['216.150.133.235']"
+      `\uFEFF"0eaf.cardinalcommerce.com","443","ae","['216.150.133.235']"
 "3dss.visa.com","443","us","['1.2.3.4']"
 "0eaf.cardinalcommerce.com","443","am","['216.150.133.235']"
 plain-bank.example","443","cn",""

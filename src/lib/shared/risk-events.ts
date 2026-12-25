@@ -91,8 +91,15 @@ export function detectBehaviorEvents(metrics: Partial<BehaviorMetrics>): Behavio
   const events: BehaviorEvent[] = [];
 
   const btScore = btPtScore({ connections, up, down });
-  if (btScore >= BEHAVIOR_THRESHOLDS.btPtScore) {
-    const share = up + down > 0 ? (up / (up + down)) * 100 : 0;
+  const totalBytes = up + down;
+  const upShare = totalBytes > 0 ? up / totalBytes : 0;
+  if (
+    btScore >= BEHAVIOR_THRESHOLDS.btPtScore &&
+    connections >= BEHAVIOR_THRESHOLDS.btPtMinConnections &&
+    up >= BEHAVIOR_THRESHOLDS.btPtMinUpBytes &&
+    upShare >= BEHAVIOR_THRESHOLDS.btPtMinUpShare
+  ) {
+    const share = upShare * 100;
     events.push({
       category: "bt_pt",
       label: BEHAVIOR_EVENT_LABEL.bt_pt,

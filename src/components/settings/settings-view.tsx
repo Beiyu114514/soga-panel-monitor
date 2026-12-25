@@ -382,7 +382,7 @@ export function SettingsView() {
                   <Database className="size-4 text-muted-foreground" /> 公开追踪域名库
                 </CardTitle>
                 <CardDescription className="text-xs leading-relaxed">
-                  来源：StevenBlack/hosts（MIT）+ romainmarcoux/malicious-domains、phishdestroy/destroylist（MIT）+ GlobalAntiScamOrg-blocklist（BSD-3-Clause）+ ShadowWhisperer/BlockLists（Unlicense），并内置常见追踪、统计、归因、遥测域名归类；支持 phishing、fraud、scam、malware 类别（fraud 含银行/PayPal 钓鱼子源与加密货币诈骗）。
+                  来源：StevenBlack/hosts（MIT）+ romainmarcoux/malicious-domains、phishdestroy/destroylist（MIT）+ GlobalAntiScamOrg-blocklist（BSD-3-Clause）+ ShadowWhisperer/BlockLists（Unlicense）+ Necurs DGA（SEC-1275-1）+ The Blocklist Project / HaGeZi Gambling + 内置卡组织/3DS 与 cloudipsp 银行 ACS 列表，并内置常见追踪、统计、归因、遥测域名归类；支持 malware、phishing、fraud、scam、gambling 高风险类别与 card3ds 标记类别。
                   采用后缀匹配（子域名自动命中）。
                 </CardDescription>
               </CardHeader>

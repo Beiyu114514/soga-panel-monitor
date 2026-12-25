@@ -148,7 +148,10 @@ export function useDomainSyncSave() {
     mutationFn: (input: DomainSyncSaveInput) =>
       apiPost<DomainSyncActionDTO>("/api/settings/domain-sync", { ...input, action: "save" }),
     onSettled: async () => {
-      await qc.invalidateQueries();
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["domain-sync"] }),
+        qc.invalidateQueries({ queryKey: ["storage"] }),
+      ]);
     },
   });
 }
@@ -158,7 +161,12 @@ export function useDomainSyncRun() {
   return useMutation({
     mutationFn: () => apiPost<DomainSyncActionDTO>("/api/settings/domain-sync", { action: "run" }),
     onSettled: async () => {
-      await qc.invalidateQueries();
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["domain-sync"] }),
+        qc.invalidateQueries({ queryKey: ["awareness"] }),
+        qc.invalidateQueries({ queryKey: ["storage"] }),
+        qc.invalidateQueries({ queryKey: ["health"] }),
+      ]);
     },
   });
 }

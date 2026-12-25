@@ -82,7 +82,7 @@ export type RiskInput = {
   down: number;
   /** tracker connections grouped by category (optional) */
   categories?: Partial<Record<TrackerCategory, number>>;
-  /** distinct high-risk (malware/phishing/fraud/scam) domains (optional; defaults to trackerDomains when high-risk hits exist) */
+  /** distinct high-risk (malware/phishing/fraud/scam/gambling) domains (optional; defaults to trackerDomains when high-risk hits exist) */
   highRiskDomains?: number;
   /** detected behavior categories (bt_pt / mass_connections / port_scan / ip_scan) */
   behaviorEvents?: BehaviorEventCategory[];
@@ -130,6 +130,7 @@ export function scoreRisk(input: RiskInput): RiskResult {
     0,
   );
   const baselineConns = Math.max(0, trackerConns - highRiskCategoryConns);
+  const baselineShare = conns > 0 ? Math.min(1, baselineConns / conns) : 0;
   const highRiskShare = conns > 0 ? Math.min(1, highRiskCategoryConns / conns) : 0;
   const highRiskDomains = Math.min(
     trackerDomains,
@@ -274,7 +275,7 @@ export function scoreRisk(input: RiskInput): RiskResult {
     reasons.push({
       code: "tracker",
       label: "广告/追踪域名",
-      detail: `命中非高风险公开库域名 ${baselineDomains} 个 · 采样连接 ${baselineConns} 次 · 占比 ${(trackerShare * 100).toFixed(1)}%`,
+      detail: `命中非高风险公开库域名 ${baselineDomains} 个 · 采样连接 ${baselineConns} 次 · 占比 ${(baselineShare * 100).toFixed(1)}%`,
       weight: w,
       tone: "warn",
     });

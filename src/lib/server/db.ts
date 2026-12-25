@@ -36,6 +36,34 @@ export function trackerFilePath(): string {
   return path.resolve(/* turbopackIgnore: true */ process.env.SOGA_TRACKER_LIST || path.join(process.cwd(), "data", "public-domains.txt"));
 }
 
+/**
+ * In container deployments where SOGA_TRACKER_LIST points into a persistent
+ * volume (e.g. /data/public-domains.txt), initialise it once from the image's
+ * bundled SOGA_TRACKER_SEED file if missing.
+ */
+export function seedTrackerFileIfMissing(targetFile: string = trackerFilePath()): boolean {
+  if (fs.existsSync(/* turbopackIgnore: true */ targetFile)) return false;
+  const rawSeed = process.env.SOGA_TRACKER_SEED?.trim();
+  if (!rawSeed) return false;
+  const seed = path.resolve(/* turbopackIgnore: true */ rawSeed);
+  if (seed === targetFile || !fs.existsSync(/* turbopackIgnore: true */ seed)) return false;
+  const dir = path.dirname(targetFile);
+  const tmp = path.join(dir, `.${path.basename(targetFile)}.${process.pid}.seed.tmp`);
+  try {
+    fs.mkdirSync(/* turbopackIgnore: true */ dir, { recursive: true });
+    fs.copyFileSync(/* turbopackIgnore: true */ seed, tmp);
+    fs.renameSync(/* turbopackIgnore: true */ tmp, targetFile);
+    return true;
+  } catch {
+    try {
+      fs.unlinkSync(/* turbopackIgnore: true */ tmp);
+    } catch {
+      /* ignore */
+    }
+    return fs.existsSync(/* turbopackIgnore: true */ targetFile);
+  }
+}
+
 export function openDb(): DatabaseSync {
   if (g.__sogaDb) return g.__sogaDb;
   if (!storeEnabled()) throw new Error("本地历史库已通过 SOGA_DB_DISABLED=1 关闭");
@@ -93,6 +121,10 @@ export function closeDb() {
     /* ignore */
   }
   g.__sogaDb = undefined;
+  g.__sogaDbPath = undefined;
+  g.__sogaDomainsStamp = undefined;
+  g2.__sogaTrackerSet = undefined;
+  g2.__sogaTrackerVersion = undefined;
 }
 
 export function getMeta(key: string): string | null {
@@ -114,6 +146,7 @@ export function setMeta(key: string, value: string) {
 export function ensureTrackerDomains(): { count: number; loaded: boolean; error: string | null } {
   const db = openDb();
   const file = trackerFilePath();
+  seedTrackerFileIfMissing(file);
   const existing = (db.prepare("SELECT COUNT(*) AS c FROM tracker_domains").get() as { c: number }).c;
   const persistedStamp = g.__sogaDomainsStamp ?? (getMeta("tracker_source") === file ? getMeta("tracker_stamp") : null);
   let stamp = "missing";

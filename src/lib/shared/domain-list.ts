@@ -12,6 +12,14 @@ export type ParsedDomainList = {
 };
 
 const IPV4_RE = /^\d{1,3}(?:\.\d{1,3}){3}$/;
+const IGNORED_HOSTS = new Set([
+  "localhost",
+  "localhost.localdomain",
+  "localdomain",
+  "ip6-localhost",
+  "ip6-loopback",
+  "broadcasthost",
+]);
 
 function toAsciiHost(raw: string): string | null {
   let host = raw.trim().toLowerCase();
@@ -44,7 +52,7 @@ function toAsciiHost(raw: string): string | null {
     }
   }
   const d = normalizeDomain(host);
-  if (d.length > 253 || !isValidDomain(d)) return null;
+  if (d.length > 253 || IGNORED_HOSTS.has(d) || !isValidDomain(d)) return null;
   return d;
 }
 
@@ -74,11 +82,13 @@ function extractLineDomain(line: string, format: Exclude<DomainListFormat, "json
   if (format === "adblock") {
     if (trimmed.startsWith("@@")) return null;
     if (!trimmed.startsWith("||")) return null;
-    const match = /^\|\|([^/^$|\s]+)\^/.exec(trimmed);
-    return match ? toAsciiHost(match[1]) : null;
+    const match = /^\|\|([^/^$|\s]+)\^(?:\$([^\s]+))?/.exec(trimmed);
+    if (!match) return null;
+    if (match[2] && match[2].split(",").some((opt) => opt.trim().toLowerCase() === "badfilter")) return null;
+    return toAsciiHost(match[1]);
   }
   if (format === "hosts") {
-    const stripped = trimmed.replace(/^(?:0\.0\.0\.0|127\.0\.0\.1|::1?|::)\s+/, "");
+    const stripped = trimmed.replace(/^(?:0\.0\.0\.0|127\.0\.0\.1|::1?)\s+/, "");
     return toAsciiHost(stripped);
   }
   if (format === "csv") return toAsciiHost(csvFirstField(trimmed));
@@ -91,11 +101,12 @@ function extractLineDomain(line: string, format: Exclude<DomainListFormat, "json
  * CSV (first column is the domain) and JSON `string[]` payloads.
  */
 export function parseDomainListText(text: string, format: DomainListFormat = "plain"): ParsedDomainList {
+  const cleanText = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
   const rawItems: string[] = [];
   if (format === "json") {
     let parsed: unknown;
     try {
-      parsed = JSON.parse(text);
+      parsed = JSON.parse(cleanText);
     } catch {
       parsed = null;
     }
@@ -128,9 +139,10 @@ export function parseDomainListText(text: string, format: DomainListFormat = "pl
   let skipped = 0;
   const seen = new Set<string>();
   const domains: string[] = [];
-  for (const line of text.split(/\r?\n/)) {
+  for (const line of cleanText.split(/\r?\n/)) {
     const trimmed = line.trim();
     if (!trimmed || trimmed.startsWith("#") || trimmed.startsWith("//")) continue;
+    if (format === "adblock" && (trimmed.startsWith("!") || trimmed.startsWith("["))) continue;
     lines++;
     const d = extractLineDomain(trimmed, format);
     if (!d) {

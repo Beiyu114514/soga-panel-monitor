@@ -1,5 +1,10 @@
 import { NextResponse } from "next/server";
-import { getDomainSyncView, runDomainSyncNow, saveDomainSyncSettings } from "@/lib/server/domain-sync";
+import {
+  getDomainSyncView,
+  isDomainSyncError,
+  runDomainSyncNow,
+  saveDomainSyncSettings,
+} from "@/lib/server/domain-sync";
 import { guardMutation, jsonOk } from "@/lib/server/http";
 import { isDemoMode } from "@/lib/server/demo";
 
@@ -52,11 +57,16 @@ export async function POST(req: Request) {
     const result = await runDomainSyncNow("manual");
     return jsonOk({ ok: result.ok, result, view: getDomainSyncView() });
   } catch (err) {
+    if (isDomainSyncError(err)) {
+      return NextResponse.json(
+        { error: { code: err.code, message: err.message } },
+        { status: err.status, headers: { "Cache-Control": "no-store" } },
+      );
+    }
     const message = err instanceof Error ? err.message : String(err);
-    const busy = /正在进行中/.test(message);
     return NextResponse.json(
-      { error: { code: busy ? "busy" : "invalid_argument", message } },
-      { status: busy ? 409 : 400, headers: { "Cache-Control": "no-store" } },
+      { error: { code: "sync_error", message } },
+      { status: 500, headers: { "Cache-Control": "no-store" } },
     );
   }
 }

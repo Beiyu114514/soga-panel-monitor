@@ -23,16 +23,37 @@ import {
   getMeta,
   invalidateTrackerDomainsCache,
   openDb,
+  seedTrackerFileIfMissing,
   setMeta,
   storeEnabled,
   trackerFilePath,
 } from "@/lib/server/db";
 import { isDemoMode } from "@/lib/server/demo";
 
+export type DomainSyncErrorCode = "invalid_argument" | "busy" | "store_disabled" | "sync_error";
+
+export class DomainSyncError extends Error {
+  readonly code: DomainSyncErrorCode;
+  readonly status: number;
+
+  constructor(code: DomainSyncErrorCode, message: string, status: number) {
+    super(message);
+    this.name = "DomainSyncError";
+    this.code = code;
+    this.status = status;
+  }
+}
+
+export function isDomainSyncError(err: unknown): err is DomainSyncError {
+  return err instanceof DomainSyncError;
+}
+
 const META_SETTINGS = "domain_sync.settings";
 const META_STATE = "domain_sync.state";
 const HOUR_MS = 60 * 60_000;
 const FETCH_TIMEOUT_MS = 60_000;
+const MAX_FETCH_BYTES = 40 * 1024 * 1024;
+const FETCH_CONCURRENCY = 4;
 
 type StoredSettings = DomainSyncSettingsInput & { updatedAt: number };
 
@@ -63,7 +84,8 @@ type SyncSourceResult = DomainSyncSourceResultDTO & { def: DomainSourceDef };
 const g = globalThis as unknown as {
   __sogaDomainSyncBusy?: boolean;
   __sogaDomainSyncStarted?: boolean;
-  __sogaDomainSyncLastManual?: number;
+  __sogaDomainSyncUncaughtFailures?: number;
+  __sogaDomainSyncRetryAfter?: number;
 };
 
 const curated = new Map<string, string>(Object.entries(CURATED_TRACKER_CATEGORIES));
@@ -133,12 +155,15 @@ function intervalMsOf(settings: Pick<DomainSyncSettingsInput, "intervalHours">):
   return settings.intervalHours * HOUR_MS;
 }
 
+function backoffMs(failures: number): number {
+  return Math.min(6 * HOUR_MS, 10 * 60_000 * 2 ** Math.min(Math.max(failures, 1) - 1, 5));
+}
+
 function nextRunAfter(settings: DomainSyncSettingsInput, now: number, failures: number): number {
   if (!settings.enabled) return 0;
   const interval = intervalMsOf(settings);
   if (failures <= 0) return now + interval;
-  const backoff = Math.min(6 * HOUR_MS, 10 * 60_000 * 2 ** Math.min(failures - 1, 5));
-  return now + Math.min(interval, backoff);
+  return now + Math.min(interval, backoffMs(failures));
 }
 
 function errorText(err: unknown): string {
@@ -193,6 +218,66 @@ function readExistingFile(file: string): Map<string, FileEntry> {
   return out;
 }
 
+function readHeaderSyncedAt(file: string): number {
+  let fd: number | null = null;
+  try {
+    fd = fs.openSync(/* turbopackIgnore: true */ file, "r");
+    const buf = Buffer.alloc(4096);
+    const bytes = fs.readSync(fd, buf, 0, buf.length, 0);
+    const head = buf.subarray(0, bytes).toString("utf8");
+    const match = /^#\s*Last synced:\s*(\S+)/m.exec(head);
+    if (!match) return 0;
+    const ts = Date.parse(match[1]);
+    return Number.isFinite(ts) ? ts : 0;
+  } catch {
+    return 0;
+  } finally {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+}
+
+async function readTextLimited(res: Response, maxBytes: number): Promise<string> {
+  const cl = res.headers.get("content-length");
+  if (cl != null) {
+    const size = Number(cl);
+    if (Number.isFinite(size) && size > maxBytes) {
+      await res.body?.cancel().catch(() => {});
+      throw new Error("响应超过 40MB 上限");
+    }
+  }
+  if (!res.body) {
+    const text = await res.text();
+    if (Buffer.byteLength(text, "utf8") > maxBytes) throw new Error("响应超过 40MB 上限");
+    return text;
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder("utf-8");
+  let total = 0;
+  const parts: string[] = [];
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new Error("响应超过 40MB 上限");
+      }
+      parts.push(decoder.decode(value, { stream: true }));
+    }
+    parts.push(decoder.decode());
+  } finally {
+    reader.releaseLock();
+  }
+  return parts.join("");
+}
+
 async function fetchText(url: string): Promise<string> {
   let lastError: unknown;
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -203,15 +288,32 @@ async function fetchText(url: string): Promise<string> {
         signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const text = await res.text();
-      if (text.length > 40 * 1024 * 1024) throw new Error("响应超过 40MB 上限");
-      return text;
+      return await readTextLimited(res, MAX_FETCH_BYTES);
     } catch (err) {
       lastError = err;
+      if (err instanceof Error && err.message.includes("超过 40MB 上限")) break;
       if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 1_500));
     }
   }
   throw lastError instanceof Error ? lastError : new Error(String(lastError));
+}
+
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  const workers = Array.from({ length: Math.min(Math.max(1, limit), items.length) }, async () => {
+    while (true) {
+      const idx = next++;
+      if (idx >= items.length) break;
+      out[idx] = await fn(items[idx]);
+    }
+  });
+  await Promise.all(workers);
+  return out;
 }
 
 async function fetchSource(def: DomainSourceDef): Promise<FetchedSource> {
@@ -278,20 +380,29 @@ function buildHeader(selected: DomainSourceDef[], finishedAt: number, trigger: "
 }
 
 async function performSync(trigger: "manual" | "schedule"): Promise<DomainSyncResultDTO> {
-  if (!storeEnabled()) throw new Error("本地数据库已关闭（SOGA_DB_DISABLED=1），无法同步域名库");
+  if (!storeEnabled()) {
+    throw new DomainSyncError("store_disabled", "本地数据库已关闭（SOGA_DB_DISABLED=1），无法同步域名库", 503);
+  }
   const settings = readSettings();
   const selected = DOMAIN_SOURCES.filter((source) => settings.sourceIds.includes(source.id));
-  if (selected.length === 0) throw new Error("未选择任何域名来源");
+  if (selected.length === 0) throw new DomainSyncError("invalid_argument", "未选择任何域名来源", 400);
   const file = trackerFilePath();
+  seedTrackerFileIfMissing(file);
   const startedAt = Date.now();
 
-  // 1. Fetch & parse every selected source independently.
-  const fetched: FetchedSource[] = [];
-  for (const def of selected) fetched.push(await fetchSource(def));
+  // 1. Fetch & parse every selected source independently with bounded concurrency
+  //    while preserving registry priority order in `fetched`.
+  const fetched = await mapWithConcurrency(selected, FETCH_CONCURRENCY, fetchSource);
 
   // 2. Split existing file into previously-managed and base/local entries.
   const existing = readExistingFile(file);
   const previousMembers = readMembers();
+  const previousBySource = new Map<string, { domain: string; category: string }[]>();
+  for (const [domain, member] of previousMembers) {
+    const list = previousBySource.get(member.source) ?? [];
+    list.push({ domain, category: member.category });
+    previousBySource.set(member.source, list);
+  }
   const legacy = new Map<string, string>();
   const hadMembers = previousMembers.size > 0;
   if (!hadMembers) {
@@ -304,6 +415,7 @@ async function performSync(trigger: "manual" | "schedule"): Promise<DomainSyncRe
     if (hadMembers ? previousMembers.has(entry.domain) : legacy.has(entry.domain)) continue;
     baseEntries.push(entry);
   }
+  const existingManagedCount = Math.max(0, existing.size - baseEntries.length);
 
   // 3. Merge managed domains in registry priority order, preserving old entries
   //    for sources whose fetch failed.
@@ -326,16 +438,19 @@ async function performSync(trigger: "manual" | "schedule"): Promise<DomainSyncRe
       let added = 0;
       for (const domain of item.domains) {
         if (managed.has(domain)) continue;
-        const category = curatedFor(domain) ?? item.def.category;
+        // Never downgrade an explicit source category (e.g. malware/phishing/fraud/card3ds)
+        // via curated ad/analytics suffixes; only refine generic blocklist sources.
+        const category =
+          item.def.category === "blocklist" ? (curatedFor(domain) ?? "blocklist") : item.def.category;
         managed.set(domain, { source: item.def.id, category });
         added++;
       }
       result.added = added;
     } else if (hadMembers) {
       let preserved = 0;
-      for (const [domain, member] of previousMembers) {
-        if (member.source !== item.def.id || managed.has(domain)) continue;
-        managed.set(domain, { source: item.def.id, category: member.category });
+      for (const member of previousBySource.get(item.def.id) ?? []) {
+        if (managed.has(member.domain)) continue;
+        managed.set(member.domain, { source: item.def.id, category: member.category });
         preserved++;
       }
       result.added = preserved;
@@ -345,17 +460,29 @@ async function performSync(trigger: "manual" | "schedule"): Promise<DomainSyncRe
   }
 
   const failedItems = fetched.filter((item) => !item.ok);
-  // First run after upgrade: if the members table was empty and any source
-  // failed, keep legacy high-risk entries so a transient outage cannot wipe them.
-  if (!hadMembers && failedItems.length > 0 && legacy.size > 0) {
-    for (const [domain, category] of legacy) {
-      if (!managed.has(domain)) managed.set(domain, { source: "legacy", category });
+  // Keep legacy high-risk entries across consecutive partial failures until a
+  // full sync succeeds, so repeated outages cannot wipe bundled high-risk lists.
+  let legacyPreserved = 0;
+  if (failedItems.length > 0) {
+    if (!hadMembers && legacy.size > 0) {
+      for (const [domain, category] of legacy) {
+        if (!managed.has(domain)) {
+          managed.set(domain, { source: "legacy", category });
+          legacyPreserved++;
+        }
+      }
+    } else if (hadMembers) {
+      for (const member of previousBySource.get("legacy") ?? []) {
+        if (!managed.has(member.domain)) {
+          managed.set(member.domain, { source: "legacy", category: member.category });
+          legacyPreserved++;
+        }
+      }
     }
-    for (const item of failedItems) {
-      const row = resultsById.get(item.def.id);
-      if (row) {
-        row.preserved = true;
-        row.added += 0;
+    if (legacyPreserved > 0) {
+      for (const item of failedItems) {
+        const row = resultsById.get(item.def.id);
+        if (row) row.preserved = true;
       }
     }
   }
@@ -376,8 +503,11 @@ async function performSync(trigger: "manual" | "schedule"): Promise<DomainSyncRe
   });
   const finishedFetchAt = Date.now();
 
-  // 4. No source succeeded: keep the current file untouched.
-  if (!fetched.some((item) => item.ok)) {
+  // 4. No source (or no remote source when remote sources are selected)
+  //    succeeded: keep the current file and membership untouched.
+  const remoteFetched = fetched.filter((item) => item.def.files.length > 0);
+  const allRemoteFailed = remoteFetched.length > 0 && !remoteFetched.some((item) => item.ok);
+  if (!fetched.some((item) => item.ok) || allRemoteFailed) {
     const error = failedItems.map((item) => `${item.def.name}: ${item.error}`).join("; ").slice(0, 500);
     const prevState = readState();
     const failures = prevState.failures + 1;
@@ -388,11 +518,13 @@ async function performSync(trigger: "manual" | "schedule"): Promise<DomainSyncRe
       finishedAt: finishedFetchAt,
       durationMs: finishedFetchAt - startedAt,
       totalEntries: existing.size,
-      managedEntries: managed.size,
+      managedEntries: existingManagedCount,
       baseEntries: baseEntries.length,
       categoryCounts: {},
       sources: sourceResults,
-      note: "所有来源拉取失败，现有域名库保持不变",
+      note: allRemoteFailed
+        ? "所有远程来源拉取失败，现有域名库保持不变"
+        : "所有来源拉取失败，现有域名库保持不变",
       error,
     };
     writeState({
@@ -424,7 +556,41 @@ async function performSync(trigger: "manual" | "schedule"): Promise<DomainSyncRe
   });
   const finishedAt = Date.now();
   const text = [...buildHeader(selected, finishedAt, trigger), ...body].join("\n") + "\n";
-  writeFileAtomic(file, text);
+  let writeError: string | null = null;
+  try {
+    writeFileAtomic(file, text);
+  } catch (err) {
+    writeError = errorText(err);
+  }
+  if (writeError) {
+    const prevState = readState();
+    const failures = prevState.failures + 1;
+    const error = `写入域名库文件失败: ${writeError}`.slice(0, 500);
+    const result: DomainSyncResultDTO = {
+      ok: false,
+      trigger,
+      startedAt,
+      finishedAt,
+      durationMs: finishedAt - startedAt,
+      totalEntries: existing.size,
+      managedEntries: existingManagedCount,
+      baseEntries: baseEntries.length,
+      categoryCounts: {},
+      sources: sourceResults,
+      note: "域名库文件写入失败，现有域名库保持不变",
+      error,
+    };
+    writeState({
+      ...prevState,
+      lastRunAt: finishedAt,
+      lastErrorAt: finishedAt,
+      lastError: error,
+      failures,
+      nextRunAt: nextRunAfter(settings, finishedAt, failures),
+      lastResult: result,
+    });
+    return result;
+  }
 
   // 6. Persist membership, reload SQLite, update state.
   let reloadError: string | null = null;
@@ -483,7 +649,7 @@ async function performSync(trigger: "manual" | "schedule"): Promise<DomainSyncRe
 }
 
 export async function runDomainSyncNow(trigger: "manual" | "schedule" = "manual"): Promise<DomainSyncResultDTO> {
-  if (g.__sogaDomainSyncBusy) throw new Error("域名库同步正在进行中");
+  if (g.__sogaDomainSyncBusy) throw new DomainSyncError("busy", "域名库同步正在进行中", 409);
   g.__sogaDomainSyncBusy = true;
   try {
     return await performSync(trigger);
@@ -493,25 +659,29 @@ export async function runDomainSyncNow(trigger: "manual" | "schedule" = "manual"
 }
 
 export function saveDomainSyncSettings(input: unknown): DomainSyncViewDTO {
-  if (!storeEnabled()) throw new Error("本地数据库已关闭（SOGA_DB_DISABLED=1），无法保存域名同步设置");
-  const raw = input && typeof input === "object" ? (input as Record<string, unknown>) : {};
-  if (typeof raw.enabled !== "boolean") throw new Error("enabled 必须是布尔值");
-  if (!isDomainSyncInterval(raw.intervalHours)) {
-    throw new Error(`同步间隔只能是 ${DOMAIN_SYNC_INTERVALS.join(" / ")} 小时`);
+  if (!storeEnabled()) {
+    throw new DomainSyncError("store_disabled", "本地数据库已关闭（SOGA_DB_DISABLED=1），无法保存域名同步设置", 503);
   }
-  if (!Array.isArray(raw.sourceIds)) throw new Error("sourceIds 必须是数组");
+  const raw = input && typeof input === "object" ? (input as Record<string, unknown>) : {};
+  if (typeof raw.enabled !== "boolean") throw new DomainSyncError("invalid_argument", "enabled 必须是布尔值", 400);
+  if (!isDomainSyncInterval(raw.intervalHours)) {
+    throw new DomainSyncError("invalid_argument", `同步间隔只能是 ${DOMAIN_SYNC_INTERVALS.join(" / ")} 小时`, 400);
+  }
+  if (!Array.isArray(raw.sourceIds)) throw new DomainSyncError("invalid_argument", "sourceIds 必须是数组", 400);
   const validIds = new Set(DOMAIN_SOURCES.map((source) => source.id));
   if (raw.sourceIds.some((id) => typeof id !== "string" || !validIds.has(id))) {
-    throw new Error("包含未知的域名来源");
+    throw new DomainSyncError("invalid_argument", "包含未知的域名来源", 400);
   }
-  if (raw.sourceIds.length === 0) throw new Error("至少选择一个域名来源");
+  if (raw.sourceIds.length === 0) throw new DomainSyncError("invalid_argument", "至少选择一个域名来源", 400);
   const normalized = normalizeDomainSyncSettings(raw);
-  if (normalized.sourceIds.length === 0) throw new Error("至少选择一个域名来源");
+  if (normalized.sourceIds.length === 0) throw new DomainSyncError("invalid_argument", "至少选择一个域名来源", 400);
   const saved: StoredSettings = { ...normalized, updatedAt: Date.now() };
   writeJson(META_SETTINGS, saved);
   const prev = readState();
   const nextRunAt = saved.enabled ? Date.now() + 5_000 : 0;
   writeState({ ...prev, nextRunAt, failures: 0, lastError: saved.enabled ? prev.lastError : null });
+  g.__sogaDomainSyncUncaughtFailures = 0;
+  g.__sogaDomainSyncRetryAfter = 0;
   return getDomainSyncView();
 }
 
@@ -564,18 +734,38 @@ export function startDomainSyncScheduler() {
   g.__sogaDomainSyncStarted = true;
   const tick = async () => {
     try {
+      const now = Date.now();
+      if (now < (g.__sogaDomainSyncRetryAfter ?? 0)) return;
       const settings = readSettings();
       if (settings.enabled) {
         const state = readState();
-        const now = Date.now();
+        // On a fresh database, avoid triggering a full 12-source download 8s after
+        // boot if the bundled list file was already synced within the interval.
+        if (state.lastRunAt === 0 && state.nextRunAt === 0) {
+          const file = trackerFilePath();
+          seedTrackerFileIfMissing(file);
+          const bundledAt = readHeaderSyncedAt(file);
+          const deferred = bundledAt > 0 ? bundledAt + intervalMsOf(settings) : 0;
+          if (deferred > now) {
+            writeState({ ...state, nextRunAt: deferred });
+            return;
+          }
+        }
         if (now >= (state.nextRunAt || 0)) {
           const res = await runDomainSyncNow("schedule");
+          g.__sogaDomainSyncUncaughtFailures = 0;
+          g.__sogaDomainSyncRetryAfter = 0;
           if (res.ok) console.log(`[domain-sync] ${res.note}`);
           else console.warn(`[domain-sync] ${res.note}${res.error ? `：${res.error}` : ""}`);
         }
       }
     } catch (err) {
-      if (!/正在进行中/.test(errorText(err))) console.warn(`[domain-sync] ${errorText(err)}`);
+      if (!(isDomainSyncError(err) && err.code === "busy")) {
+        const fails = (g.__sogaDomainSyncUncaughtFailures ?? 0) + 1;
+        g.__sogaDomainSyncUncaughtFailures = fails;
+        g.__sogaDomainSyncRetryAfter = Date.now() + backoffMs(fails);
+        console.warn(`[domain-sync] ${errorText(err)}`);
+      }
     } finally {
       const t = setTimeout(tick, 30_000);
       if (typeof t.unref === "function") t.unref();

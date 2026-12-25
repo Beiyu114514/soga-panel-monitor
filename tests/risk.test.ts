@@ -127,6 +127,21 @@ describe("scoreRisk", () => {
     expect(r.score).toBeLessThanOrEqual(20);
   });
 
+  it("reports non-high-risk baseline share separately from total tracker share", () => {
+    const r = scoreRisk(
+      input({
+        connections: 100,
+        trackerConnections: 100,
+        trackerDomains: 2,
+        highRiskDomains: 1,
+        categories: { malware: 99, ads: 1 },
+      }),
+    );
+    const trackerReason = r.reasons.find((x) => x.code === "tracker");
+    expect(trackerReason?.detail).toContain("占比 1.0%");
+    expect(trackerReason?.detail).not.toContain("占比 100.0%");
+  });
+
   it("classifies levels at the documented thresholds", () => {
     expect(riskLevel(0)).toBe("normal");
     expect(riskLevel(1)).toBe("low");

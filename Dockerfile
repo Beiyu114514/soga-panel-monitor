@@ -19,8 +19,9 @@ ENV NODE_ENV=production \
     PORT=3000 \
     HOSTNAME=0.0.0.0 \
     SOGA_DB_PATH=/data/soga-monitor.db \
-    SOGA_TRACKER_LIST=/app/trackers/public-domains.txt
-RUN addgroup -S app && adduser -S app -G app && mkdir -p /data && chown app:app /data
+    SOGA_TRACKER_LIST=/data/public-domains.txt \
+    SOGA_TRACKER_SEED=/app/trackers/public-domains.txt
+RUN addgroup -S app && adduser -S app -G app && mkdir -p /data /app/trackers && chown app:app /data /app/trackers
 COPY --from=builder --chown=app:app /app/public ./public
 COPY --from=builder --chown=app:app /app/data/public-domains.txt ./trackers/public-domains.txt
 COPY --from=builder --chown=app:app /app/.next/standalone ./

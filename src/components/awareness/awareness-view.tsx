@@ -47,7 +47,8 @@ function ReasonCategoryBadges({
   const risk = categories
     .filter((c) => (HIGH_RISK_TRACKER_CATEGORIES as readonly string[]).includes(c.category))
     .sort((a, b) => b.connections - a.connections);
-  if (risk.length === 0 && events.length === 0) {
+  const card3ds = categories.find((c) => c.category === "card3ds");
+  if (risk.length === 0 && events.length === 0 && !card3ds) {
     return (
       <>
         <Badge
@@ -81,6 +82,14 @@ function ReasonCategoryBadges({
           {categoryLabel(c.category)} {formatCount(c.connections)}
         </Badge>
       ))}
+      {card3ds && (
+        <Badge
+          variant="outline"
+          className="h-5 shrink-0 border-border bg-muted/40 px-1.5 text-[10px] font-medium text-foreground/85"
+        >
+          {categoryLabel(card3ds.category)} {formatCount(card3ds.connections)}
+        </Badge>
+      )}
     </>
   );
 }
@@ -360,7 +369,9 @@ export function AwarenessView() {
                             </span>
                             <span className="text-xs text-muted-foreground md:hidden tnum">
                               核查评分 <span className="font-medium text-foreground">{u.score} / 100</span> ·{" "}
-                              {u.trackerDomains} 个追踪域名
+                              {u.trackerDomains > 0
+                                ? `${u.trackerDomains} 个追踪域名`
+                                : `${u.events.length} 类异常行为`}
                             </span>
                           </span>
 
@@ -387,18 +398,49 @@ export function AwarenessView() {
                                 <span className="truncate font-mono text-[11px] text-foreground/90">{u.topDomain}</span>
                               )}
                             </p>
-                            <p className="text-muted-foreground">
-                              域名匹配 · {u.trackerDomains} 个追踪域名 · 采样 {formatCount(u.trackerConnections)} 次（
-                              {formatPercent(u.trackerShare * 100, 0)}）
-                            </p>
-                            {u.priority && (
-                              <p className="text-critical">
-                                10 分钟多 Tracker · 优先核查
-                                <span className="ml-1 text-muted-foreground">
-                                  （{u.trackerDomains10m} 个域名 / {formatCount(u.trackerConnections10m)} 次）
-                                </span>
+                            {u.trackerConnections > 0 ? (
+                              <p className="text-muted-foreground">
+                                域名匹配 · {u.trackerDomains} 个追踪域名 · 采样 {formatCount(u.trackerConnections)} 次（
+                                {formatPercent(u.trackerShare * 100, 0)}）
+                              </p>
+                            ) : (
+                              <p className="text-muted-foreground">
+                                行为检测 · {u.events.map((e) => e.label).join(" / ")} · 窗口采样{" "}
+                                {formatCount(u.connections)} 次
                               </p>
                             )}
+                            {u.priority && (() => {
+                              const hasTrackerPriority =
+                                u.trackerDomains10m >= 3 || u.trackerConnections10m >= 50 || u.peakScore10m >= 80;
+                              if (u.events.length > 0 && hasTrackerPriority && u.trackerConnections10m > 0) {
+                                return (
+                                  <p className="text-critical">
+                                    高风险行为 + 10 分钟多 Tracker · 优先核查
+                                    <span className="ml-1 text-muted-foreground">
+                                      （{u.trackerDomains10m} 个域名 / {formatCount(u.trackerConnections10m)} 次）
+                                    </span>
+                                  </p>
+                                );
+                              }
+                              if (u.events.length > 0) {
+                                return (
+                                  <p className="text-critical">
+                                    高风险行为 · 优先核查
+                                    <span className="ml-1 text-muted-foreground">
+                                      （{u.events.map((e) => e.label).join(" / ")}）
+                                    </span>
+                                  </p>
+                                );
+                              }
+                              return (
+                                <p className="text-critical">
+                                  10 分钟多 Tracker · 优先核查
+                                  <span className="ml-1 text-muted-foreground">
+                                    （{u.trackerDomains10m} 个域名 / {formatCount(u.trackerConnections10m)} 次）
+                                  </span>
+                                </p>
+                              );
+                            })()}
                             <p className="flex items-center gap-2">
                               <span className="text-muted-foreground">核查评分</span>
                               <span className="font-medium text-foreground tnum">{u.score} / 100</span>
@@ -641,26 +683,32 @@ export function AwarenessView() {
 
                 <section className="min-w-0">
                   <h3 className="mb-2 text-xs font-medium text-muted-foreground">代表追踪域名</h3>
-                  <ul className="min-w-0 divide-y divide-border/60 overflow-hidden rounded-lg border border-border/70">
-                    {selected.topDomains.map((d) => (
-                      <li key={d.host} className="min-w-0">
-                        <Link
-                          href={`/access?range=3d&host=${encodeURIComponent(d.host)}&mode=suffix`}
-                          onClick={() => setSelectedId(null)}
-                          prefetch={false}
-                          className="flex w-full min-w-0 items-center gap-2 px-2.5 py-2 text-xs hover:bg-muted/50"
-                        >
-                          <Badge variant="outline" className="h-4 shrink-0 px-1 text-[10px] font-medium">
-                            {categoryLabel(d.category)}
-                          </Badge>
-                          <span className="min-w-0 flex-1 truncate font-mono text-[11px]">{d.host}</span>
-                          <span className="shrink-0 whitespace-nowrap text-[11px] text-muted-foreground tnum">
-                            {formatCount(d.connections)} 次
-                          </span>
-                        </Link>
-                      </li>
-                    ))}
-                  </ul>
+                  {selected.topDomains.length === 0 ? (
+                    <p className="rounded-lg border border-dashed border-border px-3 py-3 text-center text-[11px] text-muted-foreground">
+                      窗口内未命中追踪域名（仅由高风险行为触发）
+                    </p>
+                  ) : (
+                    <ul className="min-w-0 divide-y divide-border/60 overflow-hidden rounded-lg border border-border/70">
+                      {selected.topDomains.map((d) => (
+                        <li key={d.host} className="min-w-0">
+                          <Link
+                            href={`/access?range=3d&host=${encodeURIComponent(d.host)}&mode=suffix`}
+                            onClick={() => setSelectedId(null)}
+                            prefetch={false}
+                            className="flex w-full min-w-0 items-center gap-2 px-2.5 py-2 text-xs hover:bg-muted/50"
+                          >
+                            <Badge variant="outline" className="h-4 shrink-0 px-1 text-[10px] font-medium">
+                              {categoryLabel(d.category)}
+                            </Badge>
+                            <span className="min-w-0 flex-1 truncate font-mono text-[11px]">{d.host}</span>
+                            <span className="shrink-0 whitespace-nowrap text-[11px] text-muted-foreground tnum">
+                              {formatCount(d.connections)} 次
+                            </span>
+                          </Link>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </section>
 
                 <section className="grid min-w-0 gap-2.5 rounded-lg border border-border/70 px-3 py-2.5 text-xs">

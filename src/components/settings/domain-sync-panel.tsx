@@ -81,6 +81,11 @@ export function DomainSyncPanel() {
   const enabled = activeDraft?.enabled ?? savedEnabled;
   const intervalHours = activeDraft?.intervalHours ?? savedInterval;
   const sourceIds = activeDraft?.sourceIds ?? savedSourceIds;
+  const isDirty =
+    enabled !== savedEnabled ||
+    intervalHours !== savedInterval ||
+    sourceIds.length !== savedSourceIds.length ||
+    sourceIds.some((id) => !savedSourceIds.includes(id));
 
   const updateDraft = (patch: Partial<Pick<Draft, "enabled" | "intervalHours" | "sourceIds">>) => {
     setDraft((prev) => {
@@ -256,8 +261,12 @@ export function DomainSyncPanel() {
               size="sm"
               className="h-8 gap-1.5 text-xs"
               onClick={onRun}
-              disabled={readOnly || busy || sourceIds.length === 0}
-              title="立即按当前已选来源拉取、转换、去重并重载"
+              disabled={readOnly || busy || sourceIds.length === 0 || isDirty}
+              title={
+                isDirty
+                  ? "当前有未保存的设置修改，请先点击“保存设置”后再立即同步"
+                  : "立即按已保存来源拉取、转换、去重并重载"
+              }
             >
               {run.isPending || status?.running ? (
                 <RefreshCw className="size-3.5 animate-spin" />
@@ -266,6 +275,9 @@ export function DomainSyncPanel() {
               )}
               {run.isPending || status?.running ? "同步中…" : "立即同步"}
             </Button>
+            {isDirty && !readOnly && (
+              <span className="text-[11px] text-warning">有未保存修改，请先点击“保存设置”</span>
+            )}
             <Button
               type="button"
               variant="ghost"
