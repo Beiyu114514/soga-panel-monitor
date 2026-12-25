@@ -37,11 +37,17 @@ import type { AwarenessRangeKey, AwarenessUserDTO } from "@/lib/shared/dto";
 import { HIGH_RISK_TRACKER_CATEGORIES } from "@/lib/shared/risk";
 import { cn } from "@/lib/utils";
 
-function ReasonCategoryBadges({ categories }: { categories: AwarenessUserDTO["categories"] }) {
+function ReasonCategoryBadges({
+  categories,
+  events,
+}: {
+  categories: AwarenessUserDTO["categories"];
+  events: AwarenessUserDTO["events"];
+}) {
   const risk = categories
     .filter((c) => (HIGH_RISK_TRACKER_CATEGORIES as readonly string[]).includes(c.category))
     .sort((a, b) => b.connections - a.connections);
-  if (risk.length === 0) {
+  if (risk.length === 0 && events.length === 0) {
     return (
       <>
         <Badge
@@ -57,6 +63,15 @@ function ReasonCategoryBadges({ categories }: { categories: AwarenessUserDTO["ca
   }
   return (
     <>
+      {events.slice(0, 2).map((e) => (
+        <Badge
+          key={e.category}
+          variant="outline"
+          className="h-5 shrink-0 border-critical/35 bg-critical/10 px-1.5 text-[10px] font-medium text-critical"
+        >
+          {e.label}
+        </Badge>
+      ))}
       {risk.slice(0, 2).map((c) => (
         <Badge
           key={c.category}
@@ -305,7 +320,9 @@ export function AwarenessView() {
                 </CardTitle>
                 <CardDescription className="text-xs leading-relaxed">
                   核查评分 = 高风险连接量（≤35）+ 高风险域名数（≤20）+ 高风险占比（≤20）+ 高风险类别（≤5）+ 公开库连接量（≤7）+
-                  公开库域名数（≤3）+ 连接量（≤5）+ 域名分散度（≤3）+ 上行异常（≤2）。仅列出窗口内至少命中 1 个追踪域名的用户；点击行查看判断依据。
+                  公开库域名数（≤3）+ 连接量（≤5）+ 域名分散度（≤3）+ 上行异常（≤2）+
+                  行为高风险（≤40：BT/PT 高分、大量连接、疑似端口扫描、疑似 IP 扫描），总分封顶 100。
+                  仅列出窗口内命中追踪域名或触发高风险管理行为的用户；点击行查看判断依据。
                 </CardDescription>
               </CardHeader>
 
@@ -313,7 +330,7 @@ export function AwarenessView() {
                 <div className="flex h-32 items-center justify-center px-4 text-xs text-muted-foreground">
                   {data.fleet.sampledConnections === 0
                     ? "本地历史暂无采样数据，等待采集器补齐窗口或点击右上角手动采集。"
-                    : "所选范围内没有命中追踪域名的用户（可放宽评分门槛或时间范围）。"}
+                    : "所选范围内没有命中追踪域名或高风险管理行为的用户（可放宽评分门槛或时间范围）。"}
                 </div>
               ) : (
                 <>
@@ -365,7 +382,7 @@ export function AwarenessView() {
 
                           <div className="min-w-0 space-y-1 text-[11px] leading-relaxed">
                             <p className="flex flex-wrap items-center gap-1.5">
-                              <ReasonCategoryBadges categories={u.categories} />
+                              <ReasonCategoryBadges categories={u.categories} events={u.events} />
                               {u.topDomain && (
                                 <span className="truncate font-mono text-[11px] text-foreground/90">{u.topDomain}</span>
                               )}
@@ -599,6 +616,28 @@ export function AwarenessView() {
                     ))}
                   </ul>
                 </section>
+
+                {selected.events.length > 0 && (
+                  <section className="min-w-0">
+                    <h3 className="mb-2 text-xs font-medium text-muted-foreground">行为高风险类别</h3>
+                    <ul className="grid min-w-0 gap-1.5">
+                      {selected.events.map((event) => (
+                        <li
+                          key={event.category}
+                          className="flex min-w-0 items-start justify-between gap-3 rounded-lg border border-critical/25 bg-critical/6 px-2.5 py-2 text-xs"
+                        >
+                          <div className="min-w-0">
+                            <p className="font-medium">{event.label}</p>
+                            <p className="mt-0.5 text-[11px] leading-relaxed text-muted-foreground break-words">
+                              {event.detail}
+                            </p>
+                          </div>
+                          <span className="shrink-0 font-mono text-[11px] text-muted-foreground tnum">+{event.score}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                )}
 
                 <section className="min-w-0">
                   <h3 className="mb-2 text-xs font-medium text-muted-foreground">代表追踪域名</h3>

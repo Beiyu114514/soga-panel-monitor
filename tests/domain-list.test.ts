@@ -61,11 +61,42 @@ example.com##.banner
       "json",
     );
     expect(json.domains).toEqual(["scam.example.com", "wallet.example.net"]);
+
+    const csv = parseDomainListText(
+      `
+"0eaf.cardinalcommerce.com","443","ae","['216.150.133.235']"
+"3dss.visa.com","443","us","['1.2.3.4']"
+"0eaf.cardinalcommerce.com","443","am","['216.150.133.235']"
+plain-bank.example","443","cn",""
+invalid
+`,
+      "csv",
+    );
+    expect(csv.domains).toEqual(["0eaf.cardinalcommerce.com", "3dss.visa.com"]);
+  });
+
+  it("registers Necurs, gambling and card/3DS rule sources", () => {
+    const ids = DOMAIN_SOURCES.map((s) => s.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const id of ["necurs", "blocklistproject-gambling", "hagezi-gambling", "card3ds-builtin", "cloudipsp-acs"]) {
+      expect(ids).toContain(id);
+    }
+    const builtin = DOMAIN_SOURCES.find((s) => s.id === "card3ds-builtin");
+    expect(builtin?.category).toBe("card3ds");
+    expect(builtin?.inlineDomains?.length).toBeGreaterThan(0);
+    expect(DOMAIN_SOURCES.find((s) => s.id === "necurs")?.category).toBe("malware");
+    expect(DOMAIN_SOURCES.find((s) => s.id === "blocklistproject-gambling")?.category).toBe("gambling");
+    expect(DOMAIN_SOURCES.find((s) => s.id === "cloudipsp-acs")?.files[0]?.format).toBe("csv");
+    expect(DEFAULT_DOMAIN_SYNC_SETTINGS.sourceIds).toContain("necurs");
+    expect(DEFAULT_DOMAIN_SYNC_SETTINGS.sourceIds).toContain("blocklistproject-gambling");
+    expect(DEFAULT_DOMAIN_SYNC_SETTINGS.sourceIds).toContain("card3ds-builtin");
+    expect(DEFAULT_DOMAIN_SYNC_SETTINGS.sourceIds).not.toContain("hagezi-gambling");
+    for (const id of DEFAULT_DOMAIN_SYNC_SETTINGS.sourceIds) expect(ids).toContain(id);
+    expect(DOMAIN_SOURCES.find((s) => s.id === "hagezi-gambling")?.defaultEnabled).toBe(false);
   });
 
   it("normalises sync settings and falls back to defaults for bad input", () => {
-    expect(DOMAIN_SOURCES.length).toBeGreaterThanOrEqual(6);
-    expect(DEFAULT_DOMAIN_SYNC_SETTINGS.sourceIds.length).toBe(DOMAIN_SOURCES.length);
+    expect(DOMAIN_SOURCES.length).toBeGreaterThanOrEqual(10);
     expect(normalizeDomainSyncSettings({ enabled: "yes", intervalHours: 1, sourceIds: ["unknown"] })).toEqual({
       enabled: true,
       intervalHours: 24,

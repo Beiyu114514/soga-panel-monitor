@@ -11,7 +11,7 @@ import {
   type DomainSyncSettingsInput,
 } from "@/lib/shared/domain-sources";
 import { parseDomainListText } from "@/lib/shared/domain-list";
-import { isHighRiskCategory, isValidDomain, normalizeDomain } from "@/lib/shared/risk";
+import { isHighRiskCategory, isValidDomain, normalizeDomain, TRACKER_CATEGORY_LABEL } from "@/lib/shared/risk";
 import type {
   DomainSyncResultDTO,
   DomainSyncSourceResultDTO,
@@ -218,6 +218,13 @@ async function fetchSource(def: DomainSourceDef): Promise<FetchedSource> {
   const all = new Set<string>();
   let lines = 0;
   try {
+    if (def.files.length === 0) {
+      for (const raw of def.inlineDomains ?? []) {
+        lines++;
+        const domain = normalizeDomain(raw);
+        if (isValidDomain(domain)) all.add(domain);
+      }
+    }
     for (const file of def.files) {
       const text = await fetchText(file.url);
       const parsed = parseDomainListText(text, file.format ?? "plain");
@@ -225,7 +232,7 @@ async function fetchSource(def: DomainSourceDef): Promise<FetchedSource> {
       for (const domain of parsed.domains) all.add(domain);
     }
     if (all.size === 0) {
-      return { def, ok: false, lines, domains: [], error: "解析结果为空" };
+      return { def, ok: false, lines, domains: [], error: def.files.length === 0 ? "内置域名列表为空" : "解析结果为空" };
     }
     return { def, ok: true, lines, domains: [...all], error: null };
   } catch (err) {
@@ -265,7 +272,7 @@ function buildHeader(selected: DomainSourceDef[], finishedAt: number, trigger: "
       (s) => `# - ${s.name} (${s.projectUrl}, ${s.license}) -> ${s.category}`,
     ),
     `# Last synced: ${new Date(finishedAt).toISOString()} (${trigger})`,
-    "# One domain per line, optional ',category' (ads/analytics/attribution/telemetry/blocklist/malware/phishing/fraud/scam).",
+    `# One domain per line, optional ',category' (${Object.keys(TRACKER_CATEGORY_LABEL).join("/")}).`,
     "# Suffix matching is applied (subdomains are covered).",
   ];
 }

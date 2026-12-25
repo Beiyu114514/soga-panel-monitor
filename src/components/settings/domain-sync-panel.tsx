@@ -34,6 +34,7 @@ const CATEGORY_TONE: Record<string, string> = {
   fraud: "border-critical/30 text-critical",
   phishing: "border-warning/45 text-warning",
   scam: "border-warning/45 text-warning",
+  gambling: "border-warning/45 text-warning",
 };
 
 function categoryText(category: string): string {
@@ -145,7 +146,7 @@ export function DomainSyncPanel() {
             <CloudDownload className="size-4 text-muted-foreground" /> 定时拉取、转换与去重
           </CardTitle>
           <CardDescription className="text-xs leading-relaxed">
-            服务端按设定周期拉取所选公开域名来源，自动转换 hosts / 纯域名 / Adblock / JSON 格式并标准化域名，去重后写回{" "}
+            服务端按设定周期拉取所选公开域名来源，自动转换 hosts / 纯域名 / Adblock / CSV / JSON 格式并标准化域名，去重后写回{" "}
             <code className="font-mono">public-domains.txt</code>，同时保留原有 StevenBlack 基础条目与本地自定义条目，并触发热重载。
             所有设置保存在服务端本地 SQLite。
           </CardDescription>
@@ -436,7 +437,8 @@ export function DomainSyncPanel() {
           <CardHeader className="gap-1">
             <CardTitle className="text-sm font-medium">类别口径与进一步细化</CardTitle>
             <CardDescription className="text-xs leading-relaxed">
-              目前按来源可可靠拆分出 4 个高风险犯罪类别；不使用纯关键字猜测，避免把正常域名误标为诈骗。
+              目前按来源可可靠拆分出 5 个高风险类别（恶意软件 / 钓鱼 / 金融诈骗 / 诈骗 / 赌博），
+              以及仅作命中标记、不计入高风险评分的卡组织/3DS 类别；不使用纯关键字猜测，避免把正常域名误标为诈骗。
             </CardDescription>
           </CardHeader>
           <CardContent className="grid gap-3 text-xs">
@@ -451,7 +453,14 @@ export function DomainSyncPanel() {
                 <span className="font-medium text-foreground">scam 诈骗</span>：GlobalAntiScamOrg + ShadowWhisperer Scam（假商城、礼品卡、虚假客服等）。
               </p>
               <p className="text-[11px] leading-relaxed text-muted-foreground">
-                <span className="font-medium text-foreground">malware 恶意软件</span>：ShadowWhisperer Malware。
+                <span className="font-medium text-foreground">malware 恶意软件</span>：ShadowWhisperer Malware + Necurs DGA（SEC-1275-1）。
+              </p>
+              <p className="text-[11px] leading-relaxed text-muted-foreground">
+                <span className="font-medium text-foreground">gambling 赌博</span>：The Blocklist Project Gambling（默认）+ HaGeZi Gambling（可选）。
+              </p>
+              <p className="text-[11px] leading-relaxed text-muted-foreground">
+                <span className="font-medium text-foreground">card3ds 卡组织/3DS</span>：内置卡组织与 3DS/ACS 服务商域名 + cloudipsp 银行 ACS 列表；
+                仅作命中标记，不计入高风险评分。
               </p>
             </div>
 

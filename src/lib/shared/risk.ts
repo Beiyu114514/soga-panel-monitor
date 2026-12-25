@@ -3,6 +3,12 @@
  * The model is intentionally simple, explainable and bounded to 0-100.
  */
 
+import {
+  BEHAVIOR_EVENT_LABEL,
+  behaviorEventScore,
+  type BehaviorEventCategory,
+} from "@/lib/shared/risk-events";
+
 export type TrackerCategory =
   | "ads"
   | "analytics"
@@ -13,6 +19,8 @@ export type TrackerCategory =
   | "phishing"
   | "fraud"
   | "scam"
+  | "gambling"
+  | "card3ds"
   | "suspected"
   | "other";
 
@@ -26,12 +34,14 @@ export const TRACKER_CATEGORY_LABEL: Record<TrackerCategory, string> = {
   phishing: "钓鱼",
   fraud: "金融诈骗",
   scam: "诈骗",
+  gambling: "赌博",
+  card3ds: "卡组织/3DS",
   suspected: "疑似追踪",
   other: "其他",
 };
 
 /** Categories that trigger the high-risk category signal in scoring. */
-export const HIGH_RISK_TRACKER_CATEGORIES = ["malware", "phishing", "fraud", "scam"] as const;
+export const HIGH_RISK_TRACKER_CATEGORIES = ["malware", "phishing", "fraud", "scam", "gambling"] as const;
 
 export function isHighRiskCategory(c: string): boolean {
   return (HIGH_RISK_TRACKER_CATEGORIES as readonly string[]).includes(c);
@@ -74,6 +84,8 @@ export type RiskInput = {
   categories?: Partial<Record<TrackerCategory, number>>;
   /** distinct high-risk (malware/phishing/fraud/scam) domains (optional; defaults to trackerDomains when high-risk hits exist) */
   highRiskDomains?: number;
+  /** detected behavior categories (bt_pt / mass_connections / port_scan / ip_scan) */
+  behaviorEvents?: BehaviorEventCategory[];
 };
 
 export type RiskBreakdownItem = {
@@ -85,7 +97,7 @@ export type RiskBreakdownItem = {
 };
 
 export type RiskReason = {
-  code: "tracker" | "category" | "volume" | "hosts" | "upload";
+  code: "tracker" | "category" | "behavior" | "volume" | "hosts" | "upload";
   label: string;
   detail: string;
   weight: number;
@@ -124,13 +136,15 @@ export function scoreRisk(input: RiskInput): RiskResult {
     safe(input.highRiskDomains ?? (highRiskCategoryConns > 0 ? trackerDomains : 0)),
   );
   const baselineDomains = Math.max(0, trackerDomains - highRiskDomains);
+  const behaviorEvents = [...new Set(input.behaviorEvents ?? [])];
+  const behaviorScore = behaviorEventScore(behaviorEvents);
 
   const categoryScore = highRiskCategoryConns > 0 ? 5 : 0;
   // Non-tracker signals only amplify an existing tracker signal: a busy user
   // with no tracker hits is not "risky" in this model.
-  const hasSignal = trackerConns > 0 || categoryScore > 0;
+  const hasSignal = trackerConns > 0 || categoryScore > 0 || behaviorEvents.length > 0;
 
-  // High-risk categories (malware / phishing / fraud / scam) dominate the
+  // High-risk categories (malware / phishing / fraud / scam / gambling) dominate the
   // score. Generic public blocklist/ads/tracker hits are deliberately capped
   // low so high-volume ad tracking cannot drown out fraud or malware signals.
   const highRiskVolume =
@@ -152,7 +166,7 @@ export function scoreRisk(input: RiskInput): RiskResult {
       max: 35,
       detail:
         highRiskCategoryConns > 0
-          ? `采样 ${highRiskCategoryConns.toLocaleString("en-US")} 次恶意/钓鱼/诈骗命中`
+          ? `采样 ${highRiskCategoryConns.toLocaleString("en-US")} 次恶意/钓鱼/诈骗/赌博命中`
           : "未命中高风险类别",
     },
     {
@@ -179,8 +193,8 @@ export function scoreRisk(input: RiskInput): RiskResult {
       max: 5,
       detail:
         highRiskCategoryConns > 0
-          ? `恶意/钓鱼/诈骗域名命中 ${highRiskCategoryConns} 次`
-          : "未命中恶意/钓鱼/诈骗类别",
+          ? `恶意/钓鱼/诈骗/赌博域名命中 ${highRiskCategoryConns} 次`
+          : "未命中恶意/钓鱼/诈骗/赌博类别",
     },
     {
       key: "blocklistVolume",
@@ -220,17 +234,36 @@ export function scoreRisk(input: RiskInput): RiskResult {
       max: 2,
       detail: upload > 0 ? "上行字节超过下行且大于 1 MiB" : "未见明显上行异常",
     },
+    {
+      key: "behavior",
+      label: "行为高风险",
+      score: behaviorScore,
+      max: 40,
+      detail:
+        behaviorEvents.length > 0
+          ? `命中 ${behaviorEvents.length} 类：${behaviorEvents.map((c) => BEHAVIOR_EVENT_LABEL[c]).join("、")}`
+          : "未见明显异常行为",
+    },
   ];
 
   const rawTotal = breakdown.reduce((sum, b) => sum + b.score, 0);
   const score = Math.max(0, Math.min(100, Math.round(rawTotal)));
 
   const reasons: RiskReason[] = [];
+  if (behaviorEvents.length > 0) {
+    reasons.push({
+      code: "behavior",
+      label: "高风险行为",
+      detail: `命中行为类别：${behaviorEvents.map((c) => BEHAVIOR_EVENT_LABEL[c]).join("、")}`,
+      weight: behaviorScore,
+      tone: "bad",
+    });
+  }
   if (highRiskCategoryConns > 0) {
     const w = Math.round(highRiskVolume + highRiskDiversity + highRiskShareScore + categoryScore);
     reasons.push({
       code: "category",
-      label: "恶意/钓鱼/诈骗类别",
+      label: "恶意/钓鱼/诈骗/赌博类别",
       detail: `高风险类别命中 ${highRiskCategoryConns} 次 · ${highRiskDomains} 个域名 · 占比 ${(highRiskShare * 100).toFixed(1)}%，建议优先核查`,
       weight: w,
       tone: "bad",

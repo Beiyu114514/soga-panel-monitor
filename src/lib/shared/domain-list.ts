@@ -1,6 +1,6 @@
 import { isValidDomain, normalizeDomain } from "@/lib/shared/risk";
 
-export type DomainListFormat = "plain" | "hosts" | "adblock" | "json";
+export type DomainListFormat = "plain" | "hosts" | "adblock" | "csv" | "json";
 
 export type ParsedDomainList = {
   /** Unique, normalised lower-case (punycode) domains. */
@@ -48,6 +48,25 @@ function toAsciiHost(raw: string): string | null {
   return d;
 }
 
+function csvFirstField(line: string): string {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith('"')) return (trimmed.split(",", 1)[0] ?? "").trim();
+  let out = "";
+  for (let i = 1; i < trimmed.length; i++) {
+    const ch = trimmed[i];
+    if (ch === '"') {
+      if (trimmed[i + 1] === '"') {
+        out += '"';
+        i++;
+        continue;
+      }
+      break;
+    }
+    out += ch;
+  }
+  return out.trim();
+}
+
 function extractLineDomain(line: string, format: Exclude<DomainListFormat, "json">): string | null {
   const trimmed = line.trim();
   if (!trimmed || trimmed.startsWith("#") || trimmed.startsWith("//")) return null;
@@ -62,13 +81,14 @@ function extractLineDomain(line: string, format: Exclude<DomainListFormat, "json
     const stripped = trimmed.replace(/^(?:0\.0\.0\.0|127\.0\.0\.1|::1?|::)\s+/, "");
     return toAsciiHost(stripped);
   }
+  if (format === "csv") return toAsciiHost(csvFirstField(trimmed));
   return toAsciiHost(trimmed);
 }
 
 /**
  * Convert a downloaded public domain list into normalised, deduplicated
- * domains. Supports plain domain lines, hosts files, Adblock `||domain^` rules
- * and JSON `string[]` payloads.
+ * domains. Supports plain domain lines, hosts files, Adblock `||domain^` rules,
+ * CSV (first column is the domain) and JSON `string[]` payloads.
  */
 export function parseDomainListText(text: string, format: DomainListFormat = "plain"): ParsedDomainList {
   const rawItems: string[] = [];

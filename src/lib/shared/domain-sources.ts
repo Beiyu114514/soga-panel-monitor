@@ -1,6 +1,7 @@
 import type { TrackerCategory } from "@/lib/shared/risk";
+import { CARD_3DS_DOMAINS } from "@/lib/shared/card3ds-domains";
 
-export type DomainSourceFormat = "plain" | "hosts" | "adblock" | "json";
+export type DomainSourceFormat = "plain" | "hosts" | "adblock" | "csv" | "json";
 
 export type DomainSourceFile = {
   url: string;
@@ -15,6 +16,8 @@ export type DomainSourceDef = {
   license: string;
   category: TrackerCategory;
   files: DomainSourceFile[];
+  /** Domains shipped in the repository, used when no remote files are configured. */
+  inlineDomains?: string[];
   formatLabel: string;
   description: string;
   defaultEnabled: boolean;
@@ -40,6 +43,17 @@ export const DOMAIN_SOURCES: DomainSourceDef[] = [
     ],
     formatLabel: "纯域名",
     description: "恶意软件、劫持、PUP、重定向与远程诈骗域名。",
+    defaultEnabled: true,
+  },
+  {
+    id: "necurs",
+    name: "Necurs DGA（SEC-1275-1）",
+    projectUrl: "https://1275.ru/DGA/necurs.txt",
+    license: "公开 Feed（SEC-1275-1）",
+    category: "malware",
+    files: [{ url: "https://1275.ru/DGA/necurs.txt" }],
+    formatLabel: "纯域名",
+    description: "Necurs 僵尸网络 DGA 域名日更列表，归类为恶意软件；同步成员表保留 necurs 来源归属。",
     defaultEnabled: true,
   },
   {
@@ -139,6 +153,61 @@ export const DOMAIN_SOURCES: DomainSourceDef[] = [
     ],
     formatLabel: "纯域名",
     description: "假货运、礼品卡、宠物/商品、虚假客服等诈骗与网络钓鱼站点。",
+    defaultEnabled: true,
+  },
+  {
+    id: "blocklistproject-gambling",
+    name: "The Blocklist Project Gambling",
+    projectUrl: "https://github.com/blocklistproject/Lists",
+    license: "Unlicense",
+    category: "gambling",
+    files: [
+      { url: "https://raw.githubusercontent.com/blocklistproject/Lists/master/gambling.txt", format: "hosts" },
+    ],
+    formatLabel: "hosts",
+    description: "博彩、赌场、体育下注与相关引流站点；归入赌博高风险类别。",
+    defaultEnabled: true,
+  },
+  {
+    id: "hagezi-gambling",
+    name: "HaGeZi Gambling",
+    projectUrl: "https://github.com/hagezi/dns-blocklists",
+    license: "GPL-3.0",
+    category: "gambling",
+    files: [
+      {
+        url: "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/gambling.txt",
+        format: "adblock",
+      },
+    ],
+    formatLabel: "Adblock",
+    description: "HaGeZi 赌博分类补充列表（体积较大，按需启用）。",
+    defaultEnabled: false,
+  },
+  {
+    id: "card3ds-builtin",
+    name: "内置卡组织 / 3DS 规则",
+    projectUrl: "https://github.com/cloudipsp/all_banks_ips",
+    license: "内置规则",
+    category: "card3ds",
+    files: [],
+    inlineDomains: [...CARD_3DS_DOMAINS],
+    formatLabel: "内置列表",
+    description:
+      "Visa / Mastercard / Discover / Amex / JCB 与 3DS/ACS 服务商（Cardinal Commerce、Arcot、Modirum、Netcetera、GP Webpay 等）域名，仅作命中标记，不计入高风险评分。",
+    defaultEnabled: true,
+  },
+  {
+    id: "cloudipsp-acs",
+    name: "cloudipsp 银行 3DS ACS",
+    projectUrl: "https://github.com/cloudipsp/all_banks_ips",
+    license: "未声明",
+    category: "card3ds",
+    files: [
+      { url: "https://raw.githubusercontent.com/cloudipsp/all_banks_ips/master/acs_url.csv", format: "csv" },
+    ],
+    formatLabel: "CSV",
+    description: "各银行 3DS Access Control Server（ACS）域名，可能包含银行主域；归类为卡组织/3DS。",
     defaultEnabled: true,
   },
 ];

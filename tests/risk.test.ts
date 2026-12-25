@@ -34,7 +34,7 @@ describe("scoreRisk", () => {
     const r = scoreRisk(input());
     expect(r.score).toBeGreaterThan(0);
     expect(r.score).toBeLessThanOrEqual(100);
-    expect(r.breakdown).toHaveLength(9);
+    expect(r.breakdown).toHaveLength(10);
     expect(Math.round(r.breakdown.reduce((a, b) => a + b.score, 0))).toBe(r.score);
     expect(r.reasons.some((x) => x.code === "tracker")).toBe(true);
     expect(r.trackerShare).toBeCloseTo(0.1);
@@ -58,6 +58,24 @@ describe("scoreRisk", () => {
     expect(r.level).toBe("critical");
     expect(r.reasons.some((x) => x.code === "category")).toBe(true);
     expect(r.reasons.some((x) => x.code === "upload")).toBe(true);
+  });
+
+  it("scores behavior categories as high-risk even without domain hits", () => {
+    const r = scoreRisk(
+      input({
+        connections: 30,
+        trackerConnections: 0,
+        trackerDomains: 0,
+        distinctHosts: 30,
+        up: 60 * 1024 * 1024,
+        down: 40 * 1024 * 1024,
+        behaviorEvents: ["port_scan", "ip_scan"],
+      }),
+    );
+    expect(r.breakdown.find((b) => b.key === "behavior")?.score).toBe(40);
+    expect(r.score).toBeGreaterThan(0);
+    expect(r.score).toBeLessThanOrEqual(100);
+    expect(r.reasons.some((x) => x.code === "behavior")).toBe(true);
   });
 
   it("ranks high-risk hits above a much larger public blocklist volume", () => {
@@ -92,13 +110,21 @@ describe("scoreRisk", () => {
     expect(r.score).toBeLessThanOrEqual(100);
   });
 
-  it("treats fraud and scam categories as high risk", () => {
-    for (const categories of [{ fraud: 1 }, { scam: 1 }] as const) {
+  it("treats fraud, scam and gambling categories as high risk", () => {
+    for (const categories of [{ fraud: 1 }, { scam: 1 }, { gambling: 1 }] as const) {
       const r = scoreRisk(input({ trackerConnections: 1, trackerDomains: 1, categories }));
       const category = r.breakdown.find((b) => b.key === "category");
       expect(category?.score).toBe(5);
       expect(r.reasons.some((x) => x.code === "category")).toBe(true);
     }
+  });
+
+  it("keeps card/3DS hits as an informational, low-weight category", () => {
+    const r = scoreRisk(input({ trackerConnections: 2, trackerDomains: 1, categories: { card3ds: 2 } }));
+    expect(r.breakdown.find((b) => b.key === "category")?.score).toBe(0);
+    expect(r.breakdown.find((b) => b.key === "blocklistVolume")?.score).toBeGreaterThan(0);
+    expect(r.reasons.some((x) => x.code === "category")).toBe(false);
+    expect(r.score).toBeLessThanOrEqual(20);
   });
 
   it("classifies levels at the documented thresholds", () => {

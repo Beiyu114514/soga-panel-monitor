@@ -1,6 +1,7 @@
 import "server-only";
 import { AWARENESS_RANGE_MS, type AwarenessDTO, type AwarenessDomainDTO, type AwarenessRangeKey, type AwarenessUserDTO } from "@/lib/shared/dto";
 import { scoreRisk } from "@/lib/shared/risk";
+import { BEHAVIOR_THRESHOLDS, detectBehaviorEvents } from "@/lib/shared/risk-events";
 import type { AwarenessQuery } from "@/lib/shared/awareness-params";
 import { formatShortDateTime } from "@/lib/shared/format";
 import { openDb, ensureTrackerDomains } from "@/lib/server/db";
@@ -37,6 +38,9 @@ type CandidateRow = {
   phishing_conns: number;
   fraud_conns: number;
   scam_conns: number;
+  gambling_conns: number;
+  distinct_ports: number;
+  distinct_ips: number;
   last_bucket: number;
 };
 
@@ -148,8 +152,20 @@ export function getAwareness(query: AwarenessQuery, now = Date.now()): Awareness
               COALESCE(SUM(CASE WHEN tracker = 1 AND category = 'phishing' THEN 1 ELSE 0 END),0) AS phishing_conns,
               COALESCE(SUM(CASE WHEN tracker = 1 AND category = 'fraud' THEN 1 ELSE 0 END),0) AS fraud_conns,
               COALESCE(SUM(CASE WHEN tracker = 1 AND category = 'scam' THEN 1 ELSE 0 END),0) AS scam_conns,
+              COALESCE(SUM(CASE WHEN tracker = 1 AND category = 'gambling' THEN 1 ELSE 0 END),0) AS gambling_conns,
+              COUNT(DISTINCT dest_port) AS distinct_ports,
+              COUNT(DISTINCT dest_ip) AS distinct_ips,
               MAX(bucket_ts) AS last_bucket
        FROM samples`;
+  // Pre-filter keeps tracker users and users who might trigger one of the
+  // behavior categories; exact thresholds are evaluated in detectBehaviorEvents.
+  const candidateHaving = `HAVING SUM(tracker) > 0
+              OR COUNT(*) >= ${BEHAVIOR_THRESHOLDS.massConnections}
+              OR (COUNT(DISTINCT dest_port) >= ${BEHAVIOR_THRESHOLDS.portScanPorts} AND COUNT(*) >= ${BEHAVIOR_THRESHOLDS.portScanConnections})
+              OR (COUNT(DISTINCT dest_ip) >= ${BEHAVIOR_THRESHOLDS.ipScanIps} AND COUNT(*) >= ${BEHAVIOR_THRESHOLDS.ipScanConnections})
+              OR (SUM(up) >= ${BEHAVIOR_THRESHOLDS.btPtMinUpBytes}
+                  AND COUNT(*) >= ${BEHAVIOR_THRESHOLDS.btPtMinConnections}
+                  AND SUM(up) * 100 >= (SUM(up) + SUM(down)) * ${Math.round(BEHAVIOR_THRESHOLDS.btPtMinUpShare * 100)})`;
   let candidates: CandidateRow[] = [];
   if (!query.search) {
     candidates = db
@@ -157,9 +173,9 @@ export function getAwareness(query: AwarenessQuery, now = Date.now()): Awareness
         `${candidateSelect}
          WHERE bucket_ts >= ? AND bucket_ts < ?
          GROUP BY user_id
-         HAVING SUM(tracker) > 0
+         ${candidateHaving}
          ORDER BY tracker_conns DESC, conns DESC
-         LIMIT 300`,
+         LIMIT 500`,
       )
       .all(from, to) as unknown as CandidateRow[];
   } else if (/^\d{1,12}$/.test(query.search)) {
@@ -168,7 +184,7 @@ export function getAwareness(query: AwarenessQuery, now = Date.now()): Awareness
         `${candidateSelect}
          WHERE bucket_ts >= ? AND bucket_ts < ? AND user_id = ?
          GROUP BY user_id
-         HAVING SUM(tracker) > 0`,
+         ${candidateHaving}`,
       )
       .all(from, to, Number(query.search)) as unknown as CandidateRow[];
   } else {
@@ -193,13 +209,13 @@ export function getAwareness(query: AwarenessQuery, now = Date.now()): Awareness
           `${candidateSelect}
            WHERE bucket_ts >= ? AND bucket_ts < ? AND user_id IN (${placeholders(part.length)})
            GROUP BY user_id
-           HAVING SUM(tracker) > 0`,
+           ${candidateHaving}`,
         )
         .all(from, to, ...part) as unknown as CandidateRow[];
       candidates.push(...partRows);
     }
     candidates.sort((a, b) => n(b.tracker_conns) - n(a.tracker_conns) || n(b.conns) - n(a.conns));
-    candidates = candidates.slice(0, 300);
+    candidates = candidates.slice(0, 500);
   }
 
   const candidateIds = candidates.map((c) => c.user_id);
@@ -209,7 +225,7 @@ export function getAwareness(query: AwarenessQuery, now = Date.now()): Awareness
       .prepare(
         `SELECT user_id,
                 COUNT(DISTINCT CASE WHEN tracker = 1 THEN tracker_domain END) AS tracker_domains,
-                COUNT(DISTINCT CASE WHEN tracker = 1 AND category IN ('malware','phishing','fraud','scam') THEN tracker_domain END) AS high_risk_domains,
+                COUNT(DISTINCT CASE WHEN tracker = 1 AND category IN ('malware','phishing','fraud','scam','gambling') THEN tracker_domain END) AS high_risk_domains,
                 COUNT(DISTINCT host) AS hosts
          FROM samples WHERE bucket_ts >= ? AND bucket_ts < ? AND user_id IN (${placeholders(part.length)})
          GROUP BY user_id`,
@@ -224,8 +240,42 @@ export function getAwareness(query: AwarenessQuery, now = Date.now()): Awareness
     }
   }
 
+  // Recent 10-minute scan window: port/IP scan rules are evaluated on this
+  // short window (within the selected range) to avoid flagging normal CDN
+  // diversity across a full 24h/3d window.
+  const scanFrom = Math.max(from, to - 10 * 60_000);
+  const scanMap = new Map<number, { connections: number; distinctPorts: number; distinctIps: number }>();
+  for (const part of chunks(candidateIds, 200)) {
+    const rows = db
+      .prepare(
+        `SELECT user_id, COUNT(*) AS connections,
+                COUNT(DISTINCT dest_port) AS distinct_ports,
+                COUNT(DISTINCT dest_ip) AS distinct_ips
+         FROM samples
+         WHERE bucket_ts >= ? AND bucket_ts < ? AND user_id IN (${placeholders(part.length)})
+         GROUP BY user_id`,
+      )
+      .all(scanFrom, to, ...part) as Record<string, unknown>[];
+    for (const r of rows) {
+      scanMap.set(n(r.user_id), {
+        connections: n(r.connections),
+        distinctPorts: n(r.distinct_ports),
+        distinctIps: n(r.distinct_ips),
+      });
+    }
+  }
+
   const scored = candidates.map((c) => {
     const d = detailMap.get(c.user_id) ?? { tracker_domains: 0, high_risk_domains: 0, hosts: 0 };
+    const scan = scanMap.get(c.user_id) ?? { connections: 0, distinctPorts: 0, distinctIps: 0 };
+    const events = detectBehaviorEvents({
+      connections: n(c.conns),
+      up: n(c.up),
+      down: n(c.down),
+      distinctPorts: scan.distinctPorts,
+      distinctIps: scan.distinctIps,
+      scanConnections: scan.connections,
+    });
     const risk = scoreRisk({
       connections: n(c.conns),
       trackerConnections: n(c.tracker_conns),
@@ -234,16 +284,19 @@ export function getAwareness(query: AwarenessQuery, now = Date.now()): Awareness
       up: n(c.up),
       down: n(c.down),
       highRiskDomains: d.high_risk_domains,
+      behaviorEvents: events.map((event) => event.category),
       categories: {
         malware: n(c.malware_conns),
         phishing: n(c.phishing_conns),
         fraud: n(c.fraud_conns),
         scam: n(c.scam_conns),
+        gambling: n(c.gambling_conns),
       },
     });
-    return { row: c, detail: d, risk };
+    return { row: c, detail: d, risk, events };
   });
-  const filtered = scored.filter((s) => s.risk.score >= query.minScore);
+  const minScore = Math.max(1, query.minScore);
+  const filtered = scored.filter((s) => s.risk.score >= minScore);
   filtered.sort(
     (a, b) =>
       b.risk.score - a.risk.score ||
@@ -270,6 +323,7 @@ export function getAwareness(query: AwarenessQuery, now = Date.now()): Awareness
       phishing: number;
       fraud: number;
       scam: number;
+      gambling: number;
       td: number;
       highRiskTd: number;
       hosts: number;
@@ -351,8 +405,9 @@ export function getAwareness(query: AwarenessQuery, now = Date.now()): Awareness
                 COALESCE(SUM(CASE WHEN tracker = 1 AND category = 'phishing' THEN 1 ELSE 0 END),0) AS phishing,
                 COALESCE(SUM(CASE WHEN tracker = 1 AND category = 'fraud' THEN 1 ELSE 0 END),0) AS fraud,
                 COALESCE(SUM(CASE WHEN tracker = 1 AND category = 'scam' THEN 1 ELSE 0 END),0) AS scam,
+                COALESCE(SUM(CASE WHEN tracker = 1 AND category = 'gambling' THEN 1 ELSE 0 END),0) AS gambling,
                 COUNT(DISTINCT CASE WHEN tracker = 1 THEN tracker_domain END) AS td,
-                COUNT(DISTINCT CASE WHEN tracker = 1 AND category IN ('malware','phishing','fraud','scam') THEN tracker_domain END) AS high_risk_td,
+                COUNT(DISTINCT CASE WHEN tracker = 1 AND category IN ('malware','phishing','fraud','scam','gambling') THEN tracker_domain END) AS high_risk_td,
                 COUNT(DISTINCT host) AS hosts
          FROM samples WHERE bucket_ts >= ? AND bucket_ts < ? AND user_id IN (${ph})
          GROUP BY user_id, bucket_ts ORDER BY user_id, bucket_ts`,
@@ -371,6 +426,7 @@ export function getAwareness(query: AwarenessQuery, now = Date.now()): Awareness
         phishing: n(r.phishing),
         fraud: n(r.fraud),
         scam: n(r.scam),
+        gambling: n(r.gambling),
         td: n(r.td),
         highRiskTd: n(r.high_risk_td),
         hosts: n(r.hosts),
@@ -409,6 +465,7 @@ export function getAwareness(query: AwarenessQuery, now = Date.now()): Awareness
       let phishing = 0;
       let fraud = 0;
       let scam = 0;
+      let gambling = 0;
       let up = 0;
       let down = 0;
       let td = 0;
@@ -423,6 +480,7 @@ export function getAwareness(query: AwarenessQuery, now = Date.now()): Awareness
         phishing += r.phishing;
         fraud += r.fraud;
         scam += r.scam;
+        gambling += r.gambling;
         up += r.up;
         down += r.down;
         td = Math.max(td, r.td);
@@ -438,7 +496,7 @@ export function getAwareness(query: AwarenessQuery, now = Date.now()): Awareness
         up,
         down,
         highRiskDomains: highRiskTd,
-        categories: { malware, phishing, fraud, scam },
+        categories: { malware, phishing, fraud, scam, gambling },
       }).score;
       if (s > best) best = s;
     }
@@ -453,7 +511,7 @@ export function getAwareness(query: AwarenessQuery, now = Date.now()): Awareness
       .sort((a, b) => b.connections - a.connections);
     const peak = peakScore(uid);
     const r10 = recent10.get(uid) ?? { tracker: 0, domains: 0 };
-    const priority = r10.domains >= 3 || r10.tracker >= 50 || peak >= 80;
+    const priority = r10.domains >= 3 || r10.tracker >= 50 || peak >= 80 || item.events.length > 0;
     return {
       rank: index + 1,
       userId: uid,
@@ -477,6 +535,7 @@ export function getAwareness(query: AwarenessQuery, now = Date.now()): Awareness
       topDomain: domains[0]?.host ?? null,
       topDomains: domains,
       categories: cats,
+      events: item.events,
     };
   });
 

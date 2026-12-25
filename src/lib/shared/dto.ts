@@ -1,6 +1,7 @@
 import type { AccessRow, NodeGroup, Stack } from "@/lib/soga/types";
 import type { RedactedLine } from "@/lib/shared/soga-config";
 import type { RiskLevel, RiskReason } from "@/lib/shared/risk";
+import type { BehaviorEventCategory } from "@/lib/shared/risk-events";
 
 export type RangeKey = "1h" | "6h" | "24h" | "7d";
 export type AccessRangeKey = "15m" | "1h" | "6h" | "24h" | "3d";
@@ -392,6 +393,14 @@ export type AwarenessUserDTO = {
   topDomain: string | null;
   topDomains: AwarenessDomainDTO[];
   categories: { category: string; connections: number }[];
+  events: AwarenessBehaviorEventDTO[];
+};
+
+export type AwarenessBehaviorEventDTO = {
+  category: BehaviorEventCategory;
+  label: string;
+  score: number;
+  detail: string;
 };
 
 export type AwarenessDTO = {
