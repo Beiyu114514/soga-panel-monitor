@@ -35,6 +35,8 @@ type CandidateRow = {
   tracker_conns: number;
   malware_conns: number;
   phishing_conns: number;
+  fraud_conns: number;
+  scam_conns: number;
   last_bucket: number;
 };
 
@@ -143,6 +145,8 @@ export function getAwareness(query: AwarenessQuery, now = Date.now()): Awareness
               COALESCE(SUM(tracker),0) AS tracker_conns,
               COALESCE(SUM(CASE WHEN tracker = 1 AND category = 'malware' THEN 1 ELSE 0 END),0) AS malware_conns,
               COALESCE(SUM(CASE WHEN tracker = 1 AND category = 'phishing' THEN 1 ELSE 0 END),0) AS phishing_conns,
+              COALESCE(SUM(CASE WHEN tracker = 1 AND category = 'fraud' THEN 1 ELSE 0 END),0) AS fraud_conns,
+              COALESCE(SUM(CASE WHEN tracker = 1 AND category = 'scam' THEN 1 ELSE 0 END),0) AS scam_conns,
               MAX(bucket_ts) AS last_bucket
        FROM samples`;
   let candidates: CandidateRow[] = [];
@@ -226,6 +230,8 @@ export function getAwareness(query: AwarenessQuery, now = Date.now()): Awareness
       categories: {
         malware: n(c.malware_conns),
         phishing: n(c.phishing_conns),
+        fraud: n(c.fraud_conns),
+        scam: n(c.scam_conns),
       },
     });
     return { row: c, detail: d, risk };
@@ -247,7 +253,19 @@ export function getAwareness(query: AwarenessQuery, now = Date.now()): Awareness
   const categoryMap = new Map<number, Map<string, number>>();
   const recentRows = new Map<
     number,
-    { bucket: number; conns: number; up: number; down: number; tracker: number; malware: number; phishing: number; td: number; hosts: number }[]
+    {
+      bucket: number;
+      conns: number;
+      up: number;
+      down: number;
+      tracker: number;
+      malware: number;
+      phishing: number;
+      fraud: number;
+      scam: number;
+      td: number;
+      hosts: number;
+    }[]
   >();
   const recent10 = new Map<number, { tracker: number; domains: number }>();
 
@@ -323,6 +341,8 @@ export function getAwareness(query: AwarenessQuery, now = Date.now()): Awareness
                 COALESCE(SUM(tracker),0) AS tracker,
                 COALESCE(SUM(CASE WHEN tracker = 1 AND category = 'malware' THEN 1 ELSE 0 END),0) AS malware,
                 COALESCE(SUM(CASE WHEN tracker = 1 AND category = 'phishing' THEN 1 ELSE 0 END),0) AS phishing,
+                COALESCE(SUM(CASE WHEN tracker = 1 AND category = 'fraud' THEN 1 ELSE 0 END),0) AS fraud,
+                COALESCE(SUM(CASE WHEN tracker = 1 AND category = 'scam' THEN 1 ELSE 0 END),0) AS scam,
                 COUNT(DISTINCT CASE WHEN tracker = 1 THEN tracker_domain END) AS td,
                 COUNT(DISTINCT host) AS hosts
          FROM samples WHERE bucket_ts >= ? AND bucket_ts < ? AND user_id IN (${ph})
@@ -340,6 +360,8 @@ export function getAwareness(query: AwarenessQuery, now = Date.now()): Awareness
         tracker: n(r.tracker),
         malware: n(r.malware),
         phishing: n(r.phishing),
+        fraud: n(r.fraud),
+        scam: n(r.scam),
         td: n(r.td),
         hosts: n(r.hosts),
       });
@@ -375,6 +397,8 @@ export function getAwareness(query: AwarenessQuery, now = Date.now()): Awareness
       let tracker = 0;
       let malware = 0;
       let phishing = 0;
+      let fraud = 0;
+      let scam = 0;
       let up = 0;
       let down = 0;
       let td = 0;
@@ -386,6 +410,8 @@ export function getAwareness(query: AwarenessQuery, now = Date.now()): Awareness
         tracker += r.tracker;
         malware += r.malware;
         phishing += r.phishing;
+        fraud += r.fraud;
+        scam += r.scam;
         up += r.up;
         down += r.down;
         td = Math.max(td, r.td);
@@ -399,7 +425,7 @@ export function getAwareness(query: AwarenessQuery, now = Date.now()): Awareness
         distinctHosts: hosts,
         up,
         down,
-        categories: { malware, phishing },
+        categories: { malware, phishing, fraud, scam },
       }).score;
       if (s > best) best = s;
     }

@@ -21,6 +21,7 @@ describe("SQLite schema", () => {
         "totals",
         "cycles",
         "tracker_domains",
+        "domain_sync_members",
         "meta",
         "collector_state",
       ]),

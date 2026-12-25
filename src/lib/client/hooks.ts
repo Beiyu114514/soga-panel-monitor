@@ -7,6 +7,8 @@ import type {
   AccessResponseDTO,
   AwarenessDTO,
   CollectorRunDTO,
+  DomainSyncActionDTO,
+  DomainSyncViewDTO,
   FleetStatusDTO,
   HealthDTO,
   InventoryDTO,
@@ -126,6 +128,38 @@ export function useMcpProbe() {
   return useMutation({
     mutationFn: (input: { url: string; credential: string | null }) =>
       apiPost<McpProbeDTO>("/api/settings/mcp", { ...input, action: "probe" }),
+  });
+}
+
+export function useDomainSync() {
+  return useQuery({
+    queryKey: ["domain-sync"],
+    queryFn: ({ signal }) => apiGet<DomainSyncViewDTO>("/api/settings/domain-sync", signal),
+    staleTime: 10_000,
+    refetchInterval: 30_000,
+  });
+}
+
+export type DomainSyncSaveInput = { enabled: boolean; intervalHours: number; sourceIds: string[] };
+
+export function useDomainSyncSave() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: DomainSyncSaveInput) =>
+      apiPost<DomainSyncActionDTO>("/api/settings/domain-sync", { ...input, action: "save" }),
+    onSettled: async () => {
+      await qc.invalidateQueries();
+    },
+  });
+}
+
+export function useDomainSyncRun() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => apiPost<DomainSyncActionDTO>("/api/settings/domain-sync", { action: "run" }),
+    onSettled: async () => {
+      await qc.invalidateQueries();
+    },
   });
 }
 

@@ -64,6 +64,15 @@ describe("scoreRisk", () => {
     expect(r.score).toBeLessThanOrEqual(100);
   });
 
+  it("treats fraud and scam categories as high risk", () => {
+    for (const categories of [{ fraud: 1 }, { scam: 1 }] as const) {
+      const r = scoreRisk(input({ trackerConnections: 1, trackerDomains: 1, categories }));
+      const category = r.breakdown.find((b) => b.key === "category");
+      expect(category?.score).toBe(5);
+      expect(r.reasons.some((x) => x.code === "category")).toBe(true);
+    }
+  });
+
   it("classifies levels at the documented thresholds", () => {
     expect(riskLevel(0)).toBe("normal");
     expect(riskLevel(1)).toBe("low");
@@ -92,6 +101,8 @@ describe("domain helpers", () => {
 # comment
 0.0.0.0 ads.example.com
 127.0.0.1 tracker.example.net,analytics
+fraud.example.com,fraud
+scam.example.net,scam
 plain.example.org
 bad line with spaces
 plain.example.org
@@ -100,6 +111,8 @@ invalid
     expect(list).toEqual([
       { domain: "ads.example.com", category: undefined },
       { domain: "tracker.example.net", category: "analytics" },
+      { domain: "fraud.example.com", category: "fraud" },
+      { domain: "scam.example.net", category: "scam" },
       { domain: "plain.example.org", category: undefined },
     ]);
   });

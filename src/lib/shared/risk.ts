@@ -11,6 +11,8 @@ export type TrackerCategory =
   | "blocklist"
   | "malware"
   | "phishing"
+  | "fraud"
+  | "scam"
   | "suspected"
   | "other";
 
@@ -22,9 +24,18 @@ export const TRACKER_CATEGORY_LABEL: Record<TrackerCategory, string> = {
   blocklist: "公开域名库",
   malware: "恶意软件",
   phishing: "钓鱼",
+  fraud: "金融诈骗",
+  scam: "诈骗",
   suspected: "疑似追踪",
   other: "其他",
 };
+
+/** Categories that trigger the high-risk category signal in scoring. */
+export const HIGH_RISK_TRACKER_CATEGORIES = ["malware", "phishing", "fraud", "scam"] as const;
+
+export function isHighRiskCategory(c: string): boolean {
+  return (HIGH_RISK_TRACKER_CATEGORIES as readonly string[]).includes(c);
+}
 
 export function isTrackerCategory(c: string): boolean {
   return c !== "other" && c in TRACKER_CATEGORY_LABEL;
@@ -100,8 +111,10 @@ export function scoreRisk(input: RiskInput): RiskResult {
   const down = safe(input.down);
   const trackerShare = conns > 0 ? Math.min(1, trackerConns / conns) : 0;
 
-  const highRiskCategoryConns =
-    safe(input.categories?.malware ?? 0) + safe(input.categories?.phishing ?? 0);
+  const highRiskCategoryConns = HIGH_RISK_TRACKER_CATEGORIES.reduce(
+    (sum, category) => sum + safe(input.categories?.[category] ?? 0),
+    0,
+  );
   const categoryScore = highRiskCategoryConns > 0 ? 5 : 0;
   // Non-tracker signals only amplify an existing tracker signal: a busy user
   // with no tracker hits is not "risky" in this model.
@@ -162,7 +175,7 @@ export function scoreRisk(input: RiskInput): RiskResult {
       label: "高风险类别",
       score: categoryScore,
       max: 5,
-      detail: highRiskCategoryConns > 0 ? `恶意/钓鱼域名命中 ${highRiskCategoryConns} 次` : "未命中恶意/钓鱼类别",
+      detail: highRiskCategoryConns > 0 ? `恶意/钓鱼/诈骗域名命中 ${highRiskCategoryConns} 次` : "未命中恶意/钓鱼/诈骗类别",
     },
   ];
 
@@ -183,7 +196,7 @@ export function scoreRisk(input: RiskInput): RiskResult {
   if (highRiskCategoryConns > 0) {
     reasons.push({
       code: "category",
-      label: "恶意/钓鱼类别",
+      label: "恶意/钓鱼/诈骗类别",
       detail: `高风险类别命中 ${highRiskCategoryConns} 次，建议优先核查`,
       weight: categoryScore,
       tone: "bad",

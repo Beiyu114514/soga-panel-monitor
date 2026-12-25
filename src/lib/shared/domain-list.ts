@@ -1,0 +1,125 @@
+import { isValidDomain, normalizeDomain } from "@/lib/shared/risk";
+
+export type DomainListFormat = "plain" | "hosts" | "adblock" | "json";
+
+export type ParsedDomainList = {
+  /** Unique, normalised lower-case (punycode) domains. */
+  domains: string[];
+  /** Non-empty, non-comment input lines considered. */
+  lines: number;
+  /** Lines that did not yield a valid domain. */
+  skipped: number;
+};
+
+const IPV4_RE = /^\d{1,3}(?:\.\d{1,3}){3}$/;
+
+function toAsciiHost(raw: string): string | null {
+  let host = raw.trim().toLowerCase();
+  if (!host) return null;
+  // Strip a trailing comment / whitespace token.
+  host = host.split(/[\s,]+/)[0] ?? "";
+  if (!host) return null;
+  if (host.includes("://")) {
+    try {
+      host = new URL(host).hostname;
+    } catch {
+      return null;
+    }
+  }
+  host = host
+    .replace(/^\|\|/, "")
+    .replace(/^@@/, "")
+    .replace(/^\*\./, "")
+    .replace(/^\.+/, "")
+    .replace(/\/.*$/, "")
+    .replace(/:\d+$/, "")
+    .replace(/\.$/, "");
+  if (!host || host.startsWith("[") || host.includes(":")) return null;
+  if (IPV4_RE.test(host)) return null;
+  if (/[^\x00-\x7f]/.test(host)) {
+    try {
+      host = new URL(`http://${host}`).hostname;
+    } catch {
+      return null;
+    }
+  }
+  const d = normalizeDomain(host);
+  if (d.length > 253 || !isValidDomain(d)) return null;
+  return d;
+}
+
+function extractLineDomain(line: string, format: Exclude<DomainListFormat, "json">): string | null {
+  const trimmed = line.trim();
+  if (!trimmed || trimmed.startsWith("#") || trimmed.startsWith("//")) return null;
+  if (trimmed.startsWith("!") || trimmed.startsWith("[")) return null;
+  if (format === "adblock") {
+    if (trimmed.startsWith("@@")) return null;
+    if (!trimmed.startsWith("||")) return null;
+    const match = /^\|\|([^/^$|\s]+)\^/.exec(trimmed);
+    return match ? toAsciiHost(match[1]) : null;
+  }
+  if (format === "hosts") {
+    const stripped = trimmed.replace(/^(?:0\.0\.0\.0|127\.0\.0\.1|::1?|::)\s+/, "");
+    return toAsciiHost(stripped);
+  }
+  return toAsciiHost(trimmed);
+}
+
+/**
+ * Convert a downloaded public domain list into normalised, deduplicated
+ * domains. Supports plain domain lines, hosts files, Adblock `||domain^` rules
+ * and JSON `string[]` payloads.
+ */
+export function parseDomainListText(text: string, format: DomainListFormat = "plain"): ParsedDomainList {
+  const rawItems: string[] = [];
+  if (format === "json") {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      parsed = null;
+    }
+    const list = Array.isArray(parsed)
+      ? parsed
+      : parsed && typeof parsed === "object"
+        ? ((parsed as { blacklist?: unknown; domains?: unknown }).blacklist ??
+          (parsed as { blacklist?: unknown; domains?: unknown }).domains)
+        : null;
+    if (Array.isArray(list)) {
+      for (const item of list) if (typeof item === "string") rawItems.push(item);
+    }
+    const seen = new Set<string>();
+    const domains: string[] = [];
+    let skipped = 0;
+    for (const item of rawItems) {
+      const d = toAsciiHost(item);
+      if (!d) {
+        skipped++;
+        continue;
+      }
+      if (seen.has(d)) continue;
+      seen.add(d);
+      domains.push(d);
+    }
+    return { domains, lines: rawItems.length, skipped };
+  }
+
+  let lines = 0;
+  let skipped = 0;
+  const seen = new Set<string>();
+  const domains: string[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#") || trimmed.startsWith("//")) continue;
+    lines++;
+    const d = extractLineDomain(trimmed, format);
+    if (!d) {
+      skipped++;
+      continue;
+    }
+    if (seen.has(d)) continue;
+    seen.add(d);
+    domains.push(d);
+  }
+  return { domains, lines, skipped };
+}

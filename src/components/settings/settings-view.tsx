@@ -26,6 +26,7 @@ import { formatAgo, formatBytes, formatCount, formatDateTime, formatShortDateTim
 import { useNow } from "@/components/shared/use-mounted";
 import { ThresholdEditor } from "@/components/settings/threshold-editor";
 import { McpSettingsForm } from "@/components/settings/mcp-settings-form";
+import { DomainSyncPanel } from "@/components/settings/domain-sync-panel";
 import { cn } from "@/lib/utils";
 
 const TOOL_NOTES: Record<string, string> = {
@@ -69,7 +70,7 @@ export function SettingsView() {
     <>
       <PageHeader
         title="设置"
-        description="数据源健康与 MCP 端点、刷新节奏、告警阈值与数据口径。显示/告警偏好保存在这台浏览器；MCP 端点与认证密钥保存在服务端本地库并优先于环境变量。"
+        description="数据源健康与 MCP 端点、刷新节奏、告警阈值与数据口径。显示/告警偏好保存在这台浏览器；MCP 端点、认证密钥与域名库定时同步设置保存在服务端本地库并优先于环境变量。"
       />
 
       <Tabs defaultValue="source" className="gap-4">
@@ -77,6 +78,7 @@ export function SettingsView() {
           <TabsList className="flex h-auto w-full flex-wrap justify-start gap-0.5 sm:inline-flex sm:w-fit sm:flex-nowrap [&_[data-slot=tabs-trigger]]:flex-none sm:[&_[data-slot=tabs-trigger]]:flex-1">
             <TabsTrigger value="source" className="px-2.5 text-xs sm:text-sm">数据源</TabsTrigger>
             <TabsTrigger value="storage" className="px-2.5 text-xs sm:text-sm">本地历史库</TabsTrigger>
+            <TabsTrigger value="domains" className="px-2.5 text-xs sm:text-sm">域名库同步</TabsTrigger>
             <TabsTrigger value="refresh" className="px-2.5 text-xs sm:text-sm">刷新与告警</TabsTrigger>
             <TabsTrigger value="security" className="px-2.5 text-xs sm:text-sm">安全与访问</TabsTrigger>
             <TabsTrigger value="about" className="px-2.5 text-xs sm:text-sm">口径说明</TabsTrigger>
@@ -380,7 +382,7 @@ export function SettingsView() {
                   <Database className="size-4 text-muted-foreground" /> 公开追踪域名库
                 </CardTitle>
                 <CardDescription className="text-xs leading-relaxed">
-                  来源：StevenBlack/hosts（MIT，合并公开广告/追踪/恶意 hosts 列表）+ 内置常见追踪、统计、归因、遥测域名归类。
+                  来源：StevenBlack/hosts（MIT）+ romainmarcoux/malicious-domains、phishdestroy/destroylist（MIT）+ GlobalAntiScamOrg-blocklist（BSD-3-Clause）+ ShadowWhisperer/BlockLists（Unlicense），并内置常见追踪、统计、归因、遥测域名归类；支持 phishing、fraud、scam、malware 类别（fraud 含银行/PayPal 钓鱼子源与加密货币诈骗）。
                   采用后缀匹配（子域名自动命中）。
                 </CardDescription>
               </CardHeader>
@@ -396,6 +398,7 @@ export function SettingsView() {
                 <p className="leading-relaxed">
                   文件位于 <code className="font-mono">data/public-domains.txt</code>（每行一个域名，可选 <code className="font-mono">,类别</code>；支持 hosts 格式）。
                   追加自定义域名后，下一次请求会自动检测文件变化并重新载入 SQLite；也可用 <code className="font-mono">SOGA_TRACKER_LIST</code> 指向其他文件。
+                  定时拉取、格式转换与去重可在“域名库同步”标签页配置。
                 </p>
               </CardContent>
             </Card>
@@ -420,6 +423,10 @@ export function SettingsView() {
               </CardContent>
             </Card>
           </div>
+        </TabsContent>
+
+        <TabsContent value="domains" className="grid gap-4">
+          <DomainSyncPanel />
         </TabsContent>
 
         <TabsContent value="refresh" className="grid gap-4 lg:grid-cols-2">

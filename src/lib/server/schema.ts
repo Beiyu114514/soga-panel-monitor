@@ -2,7 +2,7 @@
  * SQLite schema for the local history store. Kept free of runtime imports so
  * scripts (seed / QA) can reuse the exact same DDL.
  */
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 export const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS meta (
@@ -16,6 +16,13 @@ CREATE TABLE IF NOT EXISTS tracker_domains (
   category   TEXT NOT NULL DEFAULT 'blocklist',
   source     TEXT NOT NULL DEFAULT 'bundled',
   updated_at INTEGER NOT NULL
+);
+
+-- Domains last written by the scheduled domain-list sync, with source attribution.
+CREATE TABLE IF NOT EXISTS domain_sync_members (
+  domain   TEXT PRIMARY KEY,
+  source   TEXT NOT NULL,
+  category TEXT NOT NULL
 );
 
 -- Sampled access-log connections (up to 200 per minute, the MCP page cap).

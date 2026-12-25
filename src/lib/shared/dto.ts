@@ -445,6 +445,67 @@ export type StorageDTO = {
   tracker: { source: string | null };
 };
 
+// ── Scheduled public-domain list sync ────────────────────────────────────────
+
+export type DomainSyncSourceResultDTO = {
+  id: string;
+  name: string;
+  category: string;
+  ok: boolean;
+  lines: number;
+  domains: number;
+  added: number;
+  preserved: boolean;
+  error: string | null;
+};
+
+export type DomainSyncResultDTO = {
+  ok: boolean;
+  trigger: "manual" | "schedule";
+  startedAt: number;
+  finishedAt: number;
+  durationMs: number;
+  totalEntries: number;
+  managedEntries: number;
+  baseEntries: number;
+  categoryCounts: Record<string, number>;
+  sources: DomainSyncSourceResultDTO[];
+  note: string;
+  error: string | null;
+};
+
+export type DomainSyncStatusDTO = {
+  running: boolean;
+  enabled: boolean;
+  intervalHours: number;
+  sourceIds: string[];
+  lastRunAt: number;
+  lastOkAt: number;
+  lastErrorAt: number;
+  lastError: string | null;
+  failures: number;
+  nextRunAt: number;
+  outputFile: string;
+  managedDomains: number;
+  baseDomains: number;
+  lastResult: DomainSyncResultDTO | null;
+};
+
+export type DomainSyncViewDTO = {
+  storeEnabled: boolean;
+  storeError: string | null;
+  demo: boolean;
+  intervals: number[];
+  settings: { enabled: boolean; intervalHours: number; sourceIds: string[]; updatedAt: number };
+  status: DomainSyncStatusDTO;
+};
+
+export type DomainSyncActionDTO = {
+  ok: boolean;
+  view: DomainSyncViewDTO;
+  result?: DomainSyncResultDTO;
+};
+
 // ── MCP endpoint settings (saved in SQLite, override env) ────────────────────
 
 export type McpSource = "settings" | "env" | "none";

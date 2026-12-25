@@ -42,7 +42,7 @@ npm run build
 npm start
 ```
 
-首次启动会自动创建 `data/soga-monitor.db`，加载 `data/public-domains.txt`（约 9.2 万个公开追踪/广告/恶意域名）并补齐最近 6 分钟的访问记录样本；之后每分钟采集 1 次，保留 72 小时。
+首次启动会自动创建 `data/soga-monitor.db`，加载 `data/public-domains.txt`（约 41.9 万个公开追踪/广告/恶意/诈骗域名）并补齐最近 6 分钟的访问记录样本；之后每分钟采集 1 次，保留 72 小时。
 
 ### 演示环境（无需真实面板）
 
@@ -143,11 +143,13 @@ docker compose up -d --build
 | 连接量 | 10 | `2.5 × log10(1 + 采样连接数)` |
 | 域名分散度 | 10 | 不同主机数 / 5 |
 | 上行异常 | 5 | 上行 > 下行且上行 > 1 MiB |
-| 高风险类别 | 5 | 命中 `malware` / `phishing` 类别（自定义域名库可标注） |
+| 高风险类别 | 5 | 命中 `malware` / `phishing` / `fraud` / `scam` 类别（自定义域名库可标注） |
 
 没有追踪命中时非追踪类维度不计分（正常用户为 0）。风险等级：≥80 严重、≥55 高风险、≥30 中风险、>0 低风险。**10 分钟最高分**是对最近 1 小时内每个 10 分钟滚动窗口重新计算评分的最大值（域名/主机去重数用分钟级最大值近似）；最近 10 分钟追踪域名 ≥3、追踪采样连接 ≥50 或 10 分钟最高分 ≥80 时标记“优先核查 / 10 分钟多 Tracker”。
 
-**公开域名库**：`data/public-domains.txt` 由 [StevenBlack/hosts](https://github.com/StevenBlack/hosts)（MIT，合并公开广告/追踪/恶意 hosts 列表）生成，并追加内置的常见追踪/统计/归因/遥测域名与归类（`src/lib/server/tracker-categories.ts`）。采用后缀匹配。追加自定义域名（支持 `domain,category` 或 hosts 格式）后，下次请求会自动重新载入；也可用 `SOGA_TRACKER_LIST` 指向其他文件。
+**公开域名库**：`data/public-domains.txt` 由 [StevenBlack/hosts](https://github.com/StevenBlack/hosts)（MIT，合并公开广告/追踪/恶意 hosts 列表）与 [romainmarcoux/malicious-domains](https://github.com/romainmarcoux/malicious-domains)（MIT）、[phishdestroy/destroylist](https://github.com/phishdestroy/destroylist) Primary Live（MIT）、[GlobalAntiScamOrg-blocklist](https://github.com/elliotwutingfeng/GlobalAntiScamOrg-blocklist)（BSD-3-Clause）、[ShadowWhisperer/BlockLists](https://github.com/ShadowWhisperer/BlockLists)（Unlicense）合并生成，并追加内置的常见追踪/统计/归因/遥测域名与归类（`src/lib/server/tracker-categories.ts`）。金融诈骗、诈骗、钓鱼、恶意软件域名分别支持 `fraud`、`scam`、`phishing`、`malware` 类别；其中 `fraud` 进一步包含 romainmarcoux 的银行/PayPal 钓鱼子源与 ShadowWhisperer Cryptocurrency。采用后缀匹配。追加自定义域名（支持 `domain,category` 或 hosts 格式）后，下次请求会自动重新载入；也可用 `SOGA_TRACKER_LIST` 指向其他文件。
+
+**定时同步**：设置 → 域名库同步 可配置定时拉取（默认开启，每 24 小时；可切换到 6 / 12 / 24 / 72 小时并单独勾选 8 个来源）。服务端拉取后按纯域名 / hosts / Adblock / JSON 格式转换、统一小写与 Punycode、按来源顺序去重（`malware` 与银行/PayPal 金融诈骗子源优先），原子写回 `SOGA_TRACKER_LIST` 指向的文件，保留基础/本地条目及拉取失败来源的旧条目，随后自动重新载入 SQLite。同步设置、状态与来源归属保存在本地 SQLite；演示环境只读。
 
 ### 数据口径（重要）
 
@@ -200,7 +202,7 @@ src/
       overview/ status/ node/ access/ inventory/ health/ auth/ DTO
     shared/                纯函数：格式化、健康判定、配置解析/脱敏、访问参数、风险评分、态势参数
   proxy.ts                 密码门禁（Next 16 proxy）
-data/public-domains.txt    公开追踪/广告域名库（StevenBlack hosts + 内置归类）
+data/public-domains.txt    公开域名库（StevenBlack hosts + 反诈骗/钓鱼/恶意来源 + 内置归类）
 tests/                     Vitest 单元测试（格式化、健康、配置、参数、风险评分、SQLite schema、安全校验）
 scripts/                   契约检查、截图/交互/登录验证脚本（开发用）
 ```

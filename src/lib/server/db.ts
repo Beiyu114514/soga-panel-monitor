@@ -32,7 +32,7 @@ export function dbPath(): string {
   return path.resolve(/* turbopackIgnore: true */ process.env.SOGA_DB_PATH || path.join(process.cwd(), "data", "soga-monitor.db"));
 }
 
-function trackerFilePath(): string {
+export function trackerFilePath(): string {
   return path.resolve(/* turbopackIgnore: true */ process.env.SOGA_TRACKER_LIST || path.join(process.cwd(), "data", "public-domains.txt"));
 }
 
@@ -205,6 +205,18 @@ export function trackerSet(): Map<string, string> {
   g2.__sogaTrackerSet = set;
   g2.__sogaTrackerVersion = version;
   return set;
+}
+
+/** Drop in-memory/DB file stamps so the next ensureTrackerDomains() re-reads the file. */
+export function invalidateTrackerDomainsCache() {
+  g.__sogaDomainsStamp = undefined;
+  g2.__sogaTrackerSet = undefined;
+  g2.__sogaTrackerVersion = undefined;
+  try {
+    if (storeEnabled()) setMeta("tracker_stamp", "");
+  } catch {
+    /* ignore if database is unavailable */
+  }
 }
 
 export function matchTracker(host: string): TrackerMatch | null {
