@@ -12,7 +12,9 @@ import type {
   FleetStatusDTO,
   HealthDTO,
   InventoryDTO,
+  InventorySummaryDTO,
   NodeDetailDTO,
+  NodesListDTO,
   OverviewDTO,
   McpProbeDTO,
   McpSettingsViewDTO,
@@ -38,6 +40,28 @@ export function useOverview() {
     queryFn: ({ signal }) => apiGet<OverviewDTO>("/api/overview", signal),
     refetchInterval: refreshMs,
     placeholderData: keepPreviousData,
+  });
+}
+
+export function useNodes() {
+  const { refreshMs } = usePrefs();
+  const qc = useQueryClient();
+  return useQuery({
+    queryKey: ["nodes"],
+    queryFn: ({ signal }) => apiGet<NodesListDTO>("/api/nodes", signal),
+    refetchInterval: refreshMs,
+    placeholderData: (prev) => {
+      if (prev) return prev;
+      const ov = qc.getQueryData<OverviewDTO>(["overview"]);
+      if (!ov) return undefined;
+      return {
+        generatedAt: ov.generatedAt,
+        panelTime: ov.panelTime,
+        panelVersion: ov.panelVersion,
+        nodes: ov.nodes,
+        warnings: ov.warnings,
+      };
+    },
   });
 }
 
@@ -70,6 +94,15 @@ export function useInventory() {
   });
 }
 
+export function useInventorySummary(enabled = true) {
+  return useQuery({
+    queryKey: ["inventory-summary"],
+    queryFn: ({ signal }) => apiGet<InventorySummaryDTO>("/api/inventory?summary=1", signal),
+    staleTime: 120_000,
+    enabled,
+  });
+}
+
 export function useAwareness(search: string) {
   const { refreshMs } = usePrefs();
   const qs = search.startsWith("?") ? search : `?${search}`;
@@ -81,12 +114,13 @@ export function useAwareness(search: string) {
   });
 }
 
-export function useStorage() {
+export function useStorage(enabled = true) {
   return useQuery({
     queryKey: ["storage"],
     queryFn: ({ signal }) => apiGet<StorageDTO>("/api/storage", signal),
     staleTime: 15_000,
-    refetchInterval: 60_000,
+    refetchInterval: enabled ? 60_000 : false,
+    enabled,
   });
 }
 
@@ -95,7 +129,11 @@ export function useCollectorRun() {
   return useMutation({
     mutationFn: (minutes: number) => apiPost<CollectorRunDTO>("/api/collector/run", { minutes }),
     onSettled: async () => {
-      await qc.invalidateQueries();
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["awareness"] }),
+        qc.invalidateQueries({ queryKey: ["storage"] }),
+        qc.invalidateQueries({ queryKey: ["access"] }),
+      ]);
     },
   });
 }

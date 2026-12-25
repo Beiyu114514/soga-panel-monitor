@@ -19,7 +19,7 @@ const config = {
   up: { label: "上行", color: "var(--series-2)" },
 } satisfies ChartConfig;
 
-export function TrafficChart({
+export const TrafficChart = React.memo(function TrafficChart({
   points,
   height = 260,
   showLegend = true,
@@ -128,7 +128,7 @@ export function TrafficChart({
       </AreaChart>
     </ChartContainer>
   );
-}
+});
 
 export function LatestRate({ points }: { points: TrendBucket[] }) {
   const last = points[points.length - 1];

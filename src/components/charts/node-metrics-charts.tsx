@@ -47,7 +47,27 @@ function downsample<T>(arr: T[], max = 48): T[] {
   return out;
 }
 
-function MetricChart({
+const CPU_SERIES: SeriesDef[] = [
+  { key: "cpu", label: "CPU", color: "var(--series-1)", format: (v) => formatPercent(v, 1) },
+];
+const MEM_DISK_SERIES: SeriesDef[] = [
+  { key: "mem", label: "内存", color: "var(--series-1)", format: (v) => formatPercent(v, 1) },
+  { key: "disk", label: "磁盘", color: "var(--series-2)", format: (v) => formatPercent(v, 1) },
+];
+const NET_SERIES: SeriesDef[] = [
+  { key: "down", label: "下行", color: "var(--series-1)", format: (v) => `${formatBytes(v)}/s` },
+  { key: "up", label: "上行", color: "var(--series-2)", format: (v) => `${formatBytes(v)}/s` },
+];
+const CONN_SERIES: SeriesDef[] = [
+  { key: "tcp", label: "TCP", color: "var(--series-1)", format: (v) => formatCount(v) },
+  { key: "udp", label: "UDP", color: "var(--series-2)", format: (v) => formatCount(v) },
+];
+const PERCENT_DOMAIN: [number, number] = [0, 100];
+const formatPercentTick = (v: number) => `${Math.round(v)}%`;
+const formatRateTick = (v: number) => formatRate(v);
+const formatIntTick = (v: number) => formatInt(v);
+
+const MetricChart = React.memo(function MetricChart({
   title,
   description,
   data,
@@ -219,9 +239,9 @@ function MetricChart({
       }
     />
   );
-}
+});
 
-export function NodeMetricCharts({
+export const NodeMetricCharts = React.memo(function NodeMetricCharts({
   points,
   range,
   thresholds,
@@ -232,37 +252,45 @@ export function NodeMetricCharts({
 }) {
   const span = points.length > 1 ? points[points.length - 1].ts - points[0].ts : 0;
 
-  const cpuData = React.useMemo(
-    () => points.map((p) => ({ ts: p.ts, cpu: Math.max(0, p.cpu) })),
-    [points],
-  );
-  const memDiskData = React.useMemo(
-    () =>
-      points.map((p) => ({
-        ts: p.ts,
-        mem: percentOf(p.memUsed, p.memTotal),
-        disk: percentOf(p.diskUsed, p.diskTotal),
-      })),
-    [points],
-  );
-  const netData = React.useMemo(
-    () =>
-      points
-        .filter((p) => p.upBps >= 0 && p.downBps >= 0)
-        .map((p) => ({ ts: p.ts, down: p.downBps, up: p.upBps })),
-    [points],
-  );
-  const connData = React.useMemo(
-    () => points.map((p) => ({ ts: p.ts, tcp: p.tcp, udp: p.udp })),
-    [points],
-  );
+  const { cpuData, memDiskData, netData, connData, cpuRows, memDiskRows, netRows, connRows } = React.useMemo(() => {
+    const cpu = points.map((p) => ({ ts: p.ts, cpu: Math.max(0, p.cpu) }));
+    const memDisk = points.map((p) => ({
+      ts: p.ts,
+      mem: percentOf(p.memUsed, p.memTotal),
+      disk: percentOf(p.diskUsed, p.diskTotal),
+    }));
+    const net = points
+      .filter((p) => p.upBps >= 0 && p.downBps >= 0)
+      .map((p) => ({ ts: p.ts, down: p.downBps, up: p.upBps }));
+    const conn = points.map((p) => ({ ts: p.ts, tcp: p.tcp, udp: p.udp }));
 
-  function rowsFor<T extends { ts: number }>(
-    mapper: (p: T) => Record<string, number | null>,
-    source: T[],
-  ) {
-    return downsample(source).map((p) => ({ ts: p.ts, values: mapper(p) }));
-  }
+    const sampled = downsample(points);
+    return {
+      cpuData: cpu,
+      memDiskData: memDisk,
+      netData: net,
+      connData: conn,
+      cpuRows: sampled.map((p) => ({ ts: p.ts, values: { cpu: Math.max(0, p.cpu) } })),
+      memDiskRows: sampled.map((p) => ({
+        ts: p.ts,
+        values: {
+          mem: percentOf(p.memUsed, p.memTotal),
+          disk: percentOf(p.diskUsed, p.diskTotal),
+        },
+      })),
+      netRows: downsample(net).map((p) => ({ ts: p.ts, values: { down: p.down, up: p.up } })),
+      connRows: sampled.map((p) => ({ ts: p.ts, values: { tcp: p.tcp, udp: p.udp } })),
+    };
+  }, [points]);
+
+  const cpuThresholds = React.useMemo(
+    () => ({ warn: thresholds.cpuWarn, crit: thresholds.cpuCrit }),
+    [thresholds.cpuWarn, thresholds.cpuCrit],
+  );
+  const memThresholds = React.useMemo(
+    () => ({ warn: thresholds.memWarn, crit: thresholds.memCrit }),
+    [thresholds.memWarn, thresholds.memCrit],
+  );
 
   const rangeLabel: Record<RangeKey, string> = {
     "1h": "近 1 小时",
@@ -277,59 +305,44 @@ export function NodeMetricCharts({
         title="CPU 使用率"
         description={`${rangeLabel[range]} · 虚线为告警阈值 ${thresholds.cpuWarn}% / ${thresholds.cpuCrit}%`}
         data={cpuData}
-        series={[{ key: "cpu", label: "CPU", color: "var(--series-1)", format: (v) => formatPercent(v, 1) }]}
+        series={CPU_SERIES}
         chartType="area"
-        yTickFormat={(v) => `${Math.round(v)}%`}
-        yDomain={[0, 100]}
+        yTickFormat={formatPercentTick}
+        yDomain={PERCENT_DOMAIN}
         xSpanMs={span}
-        thresholds={{ warn: thresholds.cpuWarn, crit: thresholds.cpuCrit }}
-        sampleRows={rowsFor((p) => ({ cpu: Math.max(0, p.cpu) }), points)}
+        thresholds={cpuThresholds}
+        sampleRows={cpuRows}
       />
       <MetricChart
         title="内存与磁盘使用率"
         description={`${rangeLabel[range]} · 按 已用/总量 计算，虚线为内存阈值 ${thresholds.memWarn}% / ${thresholds.memCrit}%`}
         data={memDiskData}
-        series={[
-          { key: "mem", label: "内存", color: "var(--series-1)", format: (v) => formatPercent(v, 1) },
-          { key: "disk", label: "磁盘", color: "var(--series-2)", format: (v) => formatPercent(v, 1) },
-        ]}
-        yTickFormat={(v) => `${Math.round(v)}%`}
-        yDomain={[0, 100]}
+        series={MEM_DISK_SERIES}
+        yTickFormat={formatPercentTick}
+        yDomain={PERCENT_DOMAIN}
         xSpanMs={span}
-        thresholds={{ warn: thresholds.memWarn, crit: thresholds.memCrit }}
-        sampleRows={rowsFor(
-          (p) => ({
-            mem: percentOf(p.memUsed, p.memTotal),
-            disk: percentOf(p.diskUsed, p.diskTotal),
-          }),
-          points,
-        )}
+        thresholds={memThresholds}
+        sampleRows={memDiskRows}
       />
       <MetricChart
         title="网络吞吐"
         description={`${rangeLabel[range]} · 节点上报的平均速率（字节/秒）`}
         data={netData}
-        series={[
-          { key: "down", label: "下行", color: "var(--series-1)", format: (v) => `${formatBytes(v)}/s` },
-          { key: "up", label: "上行", color: "var(--series-2)", format: (v) => `${formatBytes(v)}/s` },
-        ]}
+        series={NET_SERIES}
         chartType="area"
-        yTickFormat={(v) => formatRate(v)}
+        yTickFormat={formatRateTick}
         xSpanMs={span}
-        sampleRows={rowsFor((p: { ts: number; down: number; up: number }) => ({ down: p.down, up: p.up }), netData)}
+        sampleRows={netRows}
       />
       <MetricChart
         title="连接数"
         description={`${rangeLabel[range]} · TCP / UDP 并发连接`}
         data={connData}
-        series={[
-          { key: "tcp", label: "TCP", color: "var(--series-1)", format: (v) => formatCount(v) },
-          { key: "udp", label: "UDP", color: "var(--series-2)", format: (v) => formatCount(v) },
-        ]}
-        yTickFormat={(v) => formatInt(v)}
+        series={CONN_SERIES}
+        yTickFormat={formatIntTick}
         xSpanMs={span}
-        sampleRows={rowsFor((p) => ({ tcp: p.tcp, udp: p.udp }), points)}
+        sampleRows={connRows}
       />
     </div>
   );
-}
+});

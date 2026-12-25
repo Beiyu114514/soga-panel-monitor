@@ -19,7 +19,13 @@ const config = {
   tracker: { label: "追踪命中", color: "var(--series-2)" },
 } satisfies ChartConfig;
 
-export function AwarenessTrend({ points, height = 230 }: { points: AwarenessDTO["trend"]; height?: number }) {
+export const AwarenessTrend = React.memo(function AwarenessTrend({
+  points,
+  height = 230,
+}: {
+  points: AwarenessDTO["trend"];
+  height?: number;
+}) {
   const mounted = useMounted();
   const span = points.length > 1 ? points[points.length - 1].ts - points[0].ts : 0;
   const data = React.useMemo(
@@ -113,4 +119,4 @@ export function AwarenessTrend({ points, height = 230 }: { points: AwarenessDTO[
       </AreaChart>
     </ChartContainer>
   );
-}
+});

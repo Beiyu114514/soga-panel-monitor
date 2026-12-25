@@ -12,34 +12,43 @@ export function useMounted(): boolean {
 }
 
 type ClockListener = () => void;
-const clockListeners = new Set<ClockListener>();
-let clock = 0;
-let clockTimer: ReturnType<typeof setInterval> | null = null;
 
-function publishClock() {
-  clock = Date.now();
-  for (const listener of clockListeners) listener();
-}
-
-function subscribeClock(listener: ClockListener) {
-  if (clockListeners.size === 0) {
-    clock = Date.now();
-    clockTimer = setInterval(publishClock, 1000);
-  }
-  clockListeners.add(listener);
-  return () => {
-    clockListeners.delete(listener);
-    if (clockListeners.size === 0 && clockTimer) {
-      clearInterval(clockTimer);
-      clockTimer = null;
-    }
+function createSharedClock(intervalMs: number) {
+  const listeners = new Set<ClockListener>();
+  let value = 0;
+  let timer: ReturnType<typeof setInterval> | null = null;
+  const publish = () => {
+    value = Date.now();
+    for (const listener of listeners) listener();
   };
+  const subscribe = (listener: ClockListener) => {
+    if (listeners.size === 0) {
+      value = Date.now();
+      timer = setInterval(publish, intervalMs);
+    }
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+      if (listeners.size === 0 && timer) {
+        clearInterval(timer);
+        timer = null;
+      }
+    };
+  };
+  const get = () => value;
+  const getServer = () => 0;
+  return { subscribe, get, getServer };
 }
 
-const getClock = () => clock;
-const getServerClock = () => 0;
+const fastClock = createSharedClock(1_000);
+const coarseClock = createSharedClock(30_000);
 
 /** Shared 1-second clock; returns 0 during SSR / before hydration. */
 export function useNow(): number {
-  return React.useSyncExternalStore(subscribeClock, getClock, getServerClock);
+  return React.useSyncExternalStore(fastClock.subscribe, fastClock.get, fastClock.getServer);
+}
+
+/** Shared 30-second clock for timestamps older than 1 minute; returns 0 during SSR. */
+export function useCoarseNow(): number {
+  return React.useSyncExternalStore(coarseClock.subscribe, coarseClock.get, coarseClock.getServer);
 }

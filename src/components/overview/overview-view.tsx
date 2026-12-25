@@ -24,7 +24,7 @@ import { IssuesPanel } from "@/components/overview/issues-panel";
 import { NodesTable } from "@/components/nodes/node-table";
 import { useOverview } from "@/lib/client/hooks";
 import { usePrefs } from "@/components/prefs";
-import { useNow } from "@/components/shared/use-mounted";
+import { useMounted } from "@/components/shared/use-mounted";
 import {
   formatBytes,
   formatCount,
@@ -38,7 +38,83 @@ import { computeFleetIssues } from "@/lib/shared/health";
 export function OverviewView() {
   const { data, isError, error, refetch, isFetching } = useOverview();
   const { prefs } = usePrefs();
-  const now = useNow();
+  const mounted = useMounted();
+
+  const derived = React.useMemo(() => {
+    if (!data) return null;
+    const nodes = data.nodes;
+    const online = nodes.filter((n) => n.online);
+    const offline = nodes.filter((n) => !n.online);
+    const stale = nodes.filter((n) => n.stale);
+    let running = 0;
+    let totalInst = 0;
+    let abnormal = 0;
+    let stopped = 0;
+    for (const n of nodes) {
+      totalInst += n.instances.length;
+      for (const i of n.instances) {
+        if (i.status === "running") running++;
+        else if (i.status === "abnormal") abnormal++;
+        else if (i.status === "stopped") stopped++;
+      }
+    }
+    const unknownInst = Math.max(0, totalInst - running - abnormal - stopped);
+    const upBps = online.reduce((a, n) => a + n.upBps, 0);
+    const downBps = online.reduce((a, n) => a + n.downBps, 0);
+    const tcp = online.reduce((a, n) => a + n.tcp, 0);
+    const udp = online.reduce((a, n) => a + n.udp, 0);
+
+    const issues = computeFleetIssues(nodes, prefs.thresholds, data.panelVersion, data.generatedAt);
+    const critical = issues.filter((i) => i.severity === "critical");
+    const warning = issues.filter((i) => i.severity === "warning");
+
+    const trend = data.trend;
+    const downSpark = trend.points
+      .filter((_, i, arr) => i % Math.max(1, Math.ceil(arr.length / 36)) === 0)
+      .map((p) => p.down);
+    const topNodes = [...online].sort((a, b) => b.downBps - a.downBps).slice(0, 8);
+    const rankItems = trend.rank.slice(0, 6).map((r) => ({
+      key: String(r.nodeId),
+      label: r.name,
+      value: r.downBytes,
+      display: formatBytes(r.downBytes),
+      sub: `↓ ${formatRate(r.downBps)}`,
+      href: `/nodes/${r.nodeId}`,
+    }));
+    const trendTableRows = trend.points
+      .filter((_, i, arr) => i % Math.max(1, Math.ceil(arr.length / 24)) === 0)
+      .map((p) => [
+        formatDateTime(p.ts),
+        `${formatBytes(p.down)}/s`,
+        `${formatBytes(p.up)}/s`,
+        `${formatCount(p.reporting)} 节点`,
+      ]);
+    const peakDown = trend.points.reduce((m, p) => (p.down > m ? p.down : m), 0);
+    return {
+      nodes,
+      online,
+      offline,
+      stale,
+      running,
+      totalInst,
+      abnormal,
+      stopped,
+      unknownInst,
+      upBps,
+      downBps,
+      tcp,
+      udp,
+      issues,
+      critical,
+      warning,
+      trend,
+      downSpark,
+      topNodes,
+      rankItems,
+      trendTableRows,
+      peakDown,
+    };
+  }, [data, prefs.thresholds]);
 
   if (!data && !isError) return <PageSkeleton />;
   if (!data && isError) {
@@ -49,48 +125,32 @@ export function OverviewView() {
       </>
     );
   }
-  if (!data) return null;
+  if (!data || !derived) return null;
 
-  const nodes = data.nodes;
-  const online = nodes.filter((n) => n.online);
-  const offline = nodes.filter((n) => !n.online);
-  const stale = nodes.filter((n) => n.stale);
-  const running = nodes.flatMap((n) => n.instances).filter((i) => i.status === "running").length;
-  const totalInst = nodes.reduce((acc, n) => acc + n.instances.length, 0);
-  const abnormal = nodes.flatMap((n) => n.instances).filter((i) => i.status === "abnormal").length;
-  const stopped = nodes.flatMap((n) => n.instances).filter((i) => i.status === "stopped").length;
-  const unknownInst = Math.max(0, totalInst - running - abnormal - stopped);
-  const upBps = online.reduce((a, n) => a + n.upBps, 0);
-  const downBps = online.reduce((a, n) => a + n.downBps, 0);
-  const tcp = online.reduce((a, n) => a + n.tcp, 0);
-  const udp = online.reduce((a, n) => a + n.udp, 0);
-
-  const issues = computeFleetIssues(nodes, prefs.thresholds, data.panelVersion, now || data.generatedAt);
-  const critical = issues.filter((i) => i.severity === "critical");
-  const warning = issues.filter((i) => i.severity === "warning");
-
-  const trend = data.trend;
-  const downSpark = trend.points
-    .filter((_, i, arr) => i % Math.max(1, Math.ceil(arr.length / 36)) === 0)
-    .map((p) => p.down);
-  const topNodes = [...online].sort((a, b) => b.downBps - a.downBps).slice(0, 8);
-  const rankItems = trend.rank.slice(0, 6).map((r) => ({
-    key: String(r.nodeId),
-    label: r.name,
-    value: r.downBytes,
-    display: formatBytes(r.downBytes),
-    sub: `↓ ${formatRate(r.downBps)}`,
-    href: `/nodes/${r.nodeId}`,
-  }));
-
-  const trendTableRows = trend.points
-    .filter((_, i, arr) => i % Math.max(1, Math.ceil(arr.length / 24)) === 0)
-    .map((p) => [
-      formatDateTime(p.ts),
-      `${formatBytes(p.down)}/s`,
-      `${formatBytes(p.up)}/s`,
-      `${formatCount(p.reporting)} 节点`,
-    ]);
+  const {
+    nodes,
+    online,
+    offline,
+    stale,
+    running,
+    totalInst,
+    abnormal,
+    stopped,
+    unknownInst,
+    upBps,
+    downBps,
+    tcp,
+    udp,
+    issues,
+    critical,
+    warning,
+    trend,
+    downSpark,
+    topNodes,
+    rankItems,
+    trendTableRows,
+    peakDown,
+  } = derived;
 
   return (
     <>
@@ -100,7 +160,7 @@ export function OverviewView() {
           <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5">
             <span>面板 v{data.panelVersion}</span>
             <span className="text-border">·</span>
-            <span>面板时间 {now ? formatDateTime(data.panelTime) : "—"}</span>
+            <span>面板时间 {mounted ? formatDateTime(data.panelTime) : "—"}</span>
             <span className="text-border">·</span>
             <span>每 30 秒服务端采集一次节点状态</span>
           </span>
@@ -220,7 +280,7 @@ export function OverviewView() {
           }
           actions={
             <span className="hidden text-[11px] text-muted-foreground sm:inline">
-              峰值 ↓ {formatRate(Math.max(...trend.points.map((p) => p.down), 0))}
+              峰值 ↓ {formatRate(peakDown)}
             </span>
           }
           chart={<TrafficChart points={trend.points} height={230} />}
@@ -251,7 +311,7 @@ export function OverviewView() {
               nodes={topNodes}
               thresholds={prefs.thresholds}
               panelVersion={data.panelVersion}
-              now={now || data.generatedAt}
+              now={data.generatedAt}
               compact
             />
           </CardContent>

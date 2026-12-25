@@ -30,9 +30,10 @@ import { StatusBadge } from "@/components/shared/status-badge";
 import { ChartFrame } from "@/components/charts/chart-frame";
 import { AwarenessTrend } from "@/components/awareness/awareness-trend";
 import { RiskLevelBadge, ScoreMeter, categoryLabel } from "@/components/awareness/risk-badge";
-import { useAwareness, useCollectorRun, useHealth } from "@/lib/client/hooks";
-import { useNow } from "@/components/shared/use-mounted";
-import { formatAgo, formatBytes, formatCount, formatDateTime, formatPercent, formatShortDateTime } from "@/lib/shared/format";
+import { useAwareness, useCollectorRun } from "@/lib/client/hooks";
+import { useAppMeta } from "@/components/shell/app-shell";
+import { RelativeTime } from "@/components/shared/relative-time";
+import { formatBytes, formatCount, formatDateTime, formatPercent, formatShortDateTime } from "@/lib/shared/format";
 import type { AwarenessRangeKey, AwarenessUserDTO } from "@/lib/shared/dto";
 import { HIGH_RISK_TRACKER_CATEGORIES } from "@/lib/shared/risk";
 import { cn } from "@/lib/utils";
@@ -132,10 +133,8 @@ export function AwarenessView() {
   const filters = React.useMemo(() => parseFilters(new URLSearchParams(spString)), [spString]);
   const query = React.useMemo(() => buildQuery(filters), [filters]);
   const awareness = useAwareness(query);
-  const { data: health } = useHealth();
-  const demo = health?.demo ?? false;
+  const { demo } = useAppMeta();
   const collector = useCollectorRun();
-  const now = useNow();
   const [selectedId, setSelectedId] = React.useState<number | null>(null);
 
   const data = awareness.data;
@@ -500,7 +499,7 @@ export function AwarenessView() {
                   </span>
                   <span>
                     上一次成功{" "}
-                    {data.collector.lastOkAt ? formatAgo(data.collector.lastOkAt, now || data.generatedAt) : "—"}
+                    <RelativeTime ts={data.collector.lastOkAt} fallback="—" />
                   </span>
                 </span>
               </div>

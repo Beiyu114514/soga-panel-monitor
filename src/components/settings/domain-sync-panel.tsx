@@ -19,14 +19,15 @@ import { Switch } from "@/components/ui/switch";
 import { Segmented } from "@/components/shared/segmented";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { useDomainSync, useDomainSyncRun, useDomainSyncSave } from "@/lib/client/hooks";
-import { useNow } from "@/components/shared/use-mounted";
+import { RelativeTime } from "@/components/shared/relative-time";
+import { useCoarseNow } from "@/components/shared/use-mounted";
 import {
   DEFAULT_DOMAIN_SYNC_SETTINGS,
   DOMAIN_SOURCES,
   DOMAIN_SYNC_INTERVALS,
 } from "@/lib/shared/domain-sources";
 import { TRACKER_CATEGORY_LABEL, type TrackerCategory } from "@/lib/shared/risk";
-import { formatAgo, formatCount, formatShortDateTime } from "@/lib/shared/format";
+import { formatCount, formatShortDateTime } from "@/lib/shared/format";
 import { cn } from "@/lib/utils";
 
 const CATEGORY_TONE: Record<string, string> = {
@@ -52,11 +53,15 @@ function CategoryBadge({ category }: { category: string }) {
   );
 }
 
+const NextRunLabel = React.memo(function NextRunLabel({ ts }: { ts: number }) {
+  const now = useCoarseNow();
+  return <span suppressHydrationWarning>{now > 0 && ts <= now ? "即将执行" : formatShortDateTime(ts)}</span>;
+});
+
 export function DomainSyncPanel() {
   const sync = useDomainSync();
   const save = useDomainSyncSave();
   const run = useDomainSyncRun();
-  const now = useNow();
   const data = sync.data;
   const status = data?.status;
   const last = status?.lastResult ?? null;
@@ -139,7 +144,6 @@ export function DomainSyncPanel() {
     });
   };
 
-  const clock = now || data?.status.lastRunAt || last?.finishedAt || 0;
   const categoryEntries = Object.entries(last?.categoryCounts ?? {}).sort((a, b) => b[1] - a[1]);
   const sourceCount = DOMAIN_SOURCES.filter((s) => sourceIds.includes(s.id)).length;
 
@@ -365,15 +369,27 @@ export function DomainSyncPanel() {
               <div className="sm:col-span-2">
                 <p className="text-[11px] text-muted-foreground">上次尝试</p>
                 <p className="mt-0.5">
-                  {status?.lastRunAt
-                    ? `${formatShortDateTime(status.lastRunAt)}（${formatAgo(status.lastRunAt, clock)}）`
-                    : "尚未执行"}
+                  {status?.lastRunAt ? (
+                    <>
+                      {formatShortDateTime(status.lastRunAt)}（
+                      <RelativeTime ts={status.lastRunAt} />）
+                    </>
+                  ) : (
+                    "尚未执行"
+                  )}
                 </p>
               </div>
               <div className="sm:col-span-2">
                 <p className="text-[11px] text-muted-foreground">上次成功</p>
                 <p className="mt-0.5">
-                  {status?.lastOkAt ? `${formatShortDateTime(status.lastOkAt)}（${formatAgo(status.lastOkAt, clock)}）` : "—"}
+                  {status?.lastOkAt ? (
+                    <>
+                      {formatShortDateTime(status.lastOkAt)}（
+                      <RelativeTime ts={status.lastOkAt} />）
+                    </>
+                  ) : (
+                    "—"
+                  )}
                 </p>
               </div>
               <div className="sm:col-span-2 lg:col-span-4">
@@ -382,9 +398,7 @@ export function DomainSyncPanel() {
                   {!status?.enabled
                     ? "定时同步已关闭（可手动同步）"
                     : status.nextRunAt
-                      ? now > 0 && status.nextRunAt <= now
-                        ? "即将执行"
-                        : formatShortDateTime(status.nextRunAt)
+                      ? <NextRunLabel ts={status.nextRunAt} />
                       : "等待首次调度"}
                 </p>
               </div>

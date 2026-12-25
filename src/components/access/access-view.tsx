@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
@@ -38,7 +39,6 @@ import { EmptyState, ErrorState, PageHeader, PageSkeleton, WarningsAlert } from 
 import { StatusBadge } from "@/components/shared/status-badge";
 import { RankBars } from "@/components/charts/rank-bars";
 import { ChartFrame, SimpleTable } from "@/components/charts/chart-frame";
-import { AccessHistoryChart, historyTableRows } from "@/components/access/history-chart";
 import { AccessFilterBar, type AccessFilters } from "@/components/access/filter-bar";
 import { useAccess, useFleetStatus } from "@/lib/client/hooks";
 import {
@@ -48,8 +48,25 @@ import {
   formatDuration,
   formatShortDateTime,
 } from "@/lib/shared/format";
-import type { AccessRangeKey, AccessRowDTO, AccessSortKey, HostMode } from "@/lib/shared/dto";
+import type { AccessRangeKey, AccessResponseDTO, AccessRowDTO, AccessSortKey, HostMode } from "@/lib/shared/dto";
 import { cn } from "@/lib/utils";
+
+const AccessHistoryChart = dynamic(
+  () => import("@/components/access/history-chart").then((m) => m.AccessHistoryChart),
+  {
+    ssr: false,
+    loading: () => <div className="h-[220px] w-full animate-pulse rounded-lg bg-muted/40" />,
+  },
+);
+
+function historyTableRows(series: NonNullable<AccessResponseDTO["history"]>["series"]) {
+  return series.map((p) => [
+    formatDateTime(p.ts),
+    formatCount(p.total),
+    formatBytes(p.down),
+    formatBytes(p.up),
+  ]);
+}
 
 const RANGE_KEYS: AccessRangeKey[] = ["15m", "1h", "6h", "24h", "3d"];
 const SORT_KEYS: AccessSortKey[] = ["start_time", "end_time", "duration", "up", "down", "traffic"];

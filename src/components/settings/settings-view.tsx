@@ -20,10 +20,10 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { PageHeader, PageSkeleton } from "@/components/shared/states";
 import { Segmented } from "@/components/shared/segmented";
-import { useCollectorRun, useHealth, useInventory, useRefreshAll, useStorage } from "@/lib/client/hooks";
+import { useCollectorRun, useHealth, useInventorySummary, useRefreshAll, useStorage } from "@/lib/client/hooks";
 import { REFRESH_OPTIONS, usePrefs } from "@/components/prefs";
-import { formatAgo, formatBytes, formatCount, formatDateTime, formatShortDateTime, tzLabel } from "@/lib/shared/format";
-import { useNow } from "@/components/shared/use-mounted";
+import { formatBytes, formatCount, formatDateTime, formatShortDateTime, tzLabel } from "@/lib/shared/format";
+import { RelativeTime } from "@/components/shared/relative-time";
 import { ThresholdEditor } from "@/components/settings/threshold-editor";
 import { McpSettingsForm } from "@/components/settings/mcp-settings-form";
 import { DomainSyncPanel } from "@/components/settings/domain-sync-panel";
@@ -48,13 +48,13 @@ const TOOL_NOTES: Record<string, string> = {
 };
 
 export function SettingsView() {
+  const [tab, setTab] = React.useState("source");
   const { data: health, isError: healthError, isFetching } = useHealth();
-  const { data: inventory } = useInventory();
-  const storageQuery = useStorage();
+  const { data: inventory } = useInventorySummary(tab === "source");
+  const storageQuery = useStorage(tab === "storage");
   const runCollector = useCollectorRun();
   const { prefs, setRefreshSec, setThresholds, resetPrefs } = usePrefs();
   const refresh = useRefreshAll();
-  const now = useNow();
 
   if (!health && !healthError) return <PageSkeleton rows={1} />;
 
@@ -62,7 +62,7 @@ export function SettingsView() {
   const connected = h && !h.error;
   const storage = storageQuery.data;
   const collector = storage?.collector;
-  const clock = now || storage?.generatedAt || h?.generatedAt || 0;
+  const clock = storage?.generatedAt || h?.generatedAt || 0;
   const collectorHealthy = Boolean(collector && collector.enabled && collector.lastOkAt && clock - collector.lastOkAt < 5 * 60_000);
   const collectorError = Boolean(collector?.lastError && collector.failures > 0);
 
@@ -73,7 +73,7 @@ export function SettingsView() {
         description="数据源健康与 MCP 端点、刷新节奏、告警阈值与数据口径。显示/告警偏好保存在这台浏览器；MCP 端点、认证密钥与域名库定时同步设置保存在服务端本地库并优先于环境变量。"
       />
 
-      <Tabs defaultValue="source" className="gap-4">
+      <Tabs value={tab} onValueChange={setTab} className="gap-4">
         <div>
           <TabsList className="flex h-auto w-full flex-wrap justify-start gap-0.5 sm:inline-flex sm:w-fit sm:flex-nowrap [&_[data-slot=tabs-trigger]]:flex-none sm:[&_[data-slot=tabs-trigger]]:flex-1">
             <TabsTrigger value="source" className="px-2.5 text-xs sm:text-sm">数据源</TabsTrigger>
@@ -130,7 +130,7 @@ export function SettingsView() {
               <CardHeader className="gap-0.5">
                 <CardDescription className="text-xs">最近一次调用</CardDescription>
                 <CardTitle className="text-lg font-semibold tnum">
-                  {h?.lastOkAt ? formatAgo(h.lastOkAt, now || h.generatedAt) : "—"}
+                  <RelativeTime ts={h?.lastOkAt} fallback="—" />
                 </CardTitle>
               </CardHeader>
               <CardContent className="text-xs text-muted-foreground tnum">
@@ -190,19 +190,19 @@ export function SettingsView() {
             <CardContent className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
               <div className="rounded-lg border border-border/70 px-3 py-2">
                 <p className="text-muted-foreground">配置</p>
-                <p className="mt-1 text-base font-semibold tnum">{inventory?.confs.length ?? "—"}</p>
+                <p className="mt-1 text-base font-semibold tnum">{inventory?.confs ?? "—"}</p>
               </div>
               <div className="rounded-lg border border-border/70 px-3 py-2">
                 <p className="text-muted-foreground">证书</p>
-                <p className="mt-1 text-base font-semibold tnum">{inventory?.certs.length ?? "—"}</p>
+                <p className="mt-1 text-base font-semibold tnum">{inventory?.certs ?? "—"}</p>
               </div>
               <div className="rounded-lg border border-border/70 px-3 py-2">
                 <p className="text-muted-foreground">版本</p>
-                <p className="mt-1 text-base font-semibold tnum">{inventory?.versions.length ?? "—"}</p>
+                <p className="mt-1 text-base font-semibold tnum">{inventory?.versions ?? "—"}</p>
               </div>
               <div className="rounded-lg border border-border/70 px-3 py-2">
                 <p className="text-muted-foreground">Docker 服务</p>
-                <p className="mt-1 text-base font-semibold tnum">{inventory?.stacks.length ?? "—"}</p>
+                <p className="mt-1 text-base font-semibold tnum">{inventory?.stacks ?? "—"}</p>
               </div>
             </CardContent>
           </Card>
@@ -244,7 +244,7 @@ export function SettingsView() {
                 </CardTitle>
               </CardHeader>
               <CardContent className="text-xs text-muted-foreground tnum">
-                {collector?.lastOkAt ? `最近成功 ${formatAgo(collector.lastOkAt, clock)}` : "尚无成功记录"}
+                <RelativeTime ts={collector?.lastOkAt} prefix="最近成功 " fallback="尚无成功记录" />
               </CardContent>
             </Card>
             <Card className="gap-2 py-4">
@@ -326,7 +326,7 @@ export function SettingsView() {
                 </p>
                 <p>
                   <span className="text-muted-foreground">上次尝试：</span>
-                  <span className="tnum">{collector?.lastRunAt ? formatAgo(collector.lastRunAt, clock) : "—"}</span>
+                  <RelativeTime ts={collector?.lastRunAt} fallback="—" className="tnum" />
                 </p>
                 <p>
                   <span className="text-muted-foreground">下次调度：</span>

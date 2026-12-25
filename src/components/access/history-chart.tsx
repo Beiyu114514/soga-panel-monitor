@@ -10,7 +10,7 @@ import {
   ChartTooltipContent,
   type ChartConfig,
 } from "@/components/ui/chart";
-import { formatAxisTime, formatBytes, formatCount, formatDateTime } from "@/lib/shared/format";
+import { formatAxisTime, formatBytes, formatDateTime } from "@/lib/shared/format";
 import type { AccessResponseDTO } from "@/lib/shared/dto";
 import { useMounted } from "@/components/shared/use-mounted";
 
@@ -19,7 +19,13 @@ const config = {
   up: { label: "上行", color: "var(--series-2)" },
 } satisfies ChartConfig;
 
-export function AccessHistoryChart({ points, height = 220 }: { points: NonNullable<AccessResponseDTO["history"]>["series"]; height?: number }) {
+export const AccessHistoryChart = React.memo(function AccessHistoryChart({
+  points,
+  height = 220,
+}: {
+  points: NonNullable<AccessResponseDTO["history"]>["series"];
+  height?: number;
+}) {
   const mounted = useMounted();
   const span = points.length > 1 ? points[points.length - 1].ts - points[0].ts : 0;
   const data = React.useMemo(() => points.map((p) => ({ ts: p.ts, down: p.down, up: p.up })), [points]);
@@ -104,13 +110,4 @@ export function AccessHistoryChart({ points, height = 220 }: { points: NonNullab
       </AreaChart>
     </ChartContainer>
   );
-}
-
-export function historyTableRows(series: NonNullable<AccessResponseDTO["history"]>["series"]) {
-  return series.map((p) => [
-    formatDateTime(p.ts),
-    formatCount(p.total),
-    formatBytes(p.down),
-    formatBytes(p.up),
-  ]);
-}
+});

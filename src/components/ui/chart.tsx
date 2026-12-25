@@ -58,8 +58,10 @@ function ChartContainer({
   const uniqueId = React.useId()
   const chartId = `chart-${id ?? uniqueId.replace(/:/g, "")}`
 
+  const ctxValue = React.useMemo(() => ({ config }), [config])
+
   return (
-    <ChartContext.Provider value={{ config }}>
+    <ChartContext.Provider value={ctxValue}>
       <div
         data-slot="chart"
         data-chart={chartId}
@@ -80,21 +82,15 @@ function ChartContainer({
   )
 }
 
-const ChartStyle = ({ id, config }: { id: string; config: ChartConfig }) => {
-  const colorConfig = Object.entries(config).filter(
-    ([, config]) => config.theme ?? config.color
-  )
-
-  if (!colorConfig.length) {
-    return null
-  }
-
-  return (
-    <style
-      dangerouslySetInnerHTML={{
-        __html: Object.entries(THEMES)
-          .map(
-            ([theme, prefix]) => `
+const ChartStyle = React.memo(({ id, config }: { id: string; config: ChartConfig }) => {
+  const css = React.useMemo(() => {
+    const colorConfig = Object.entries(config).filter(
+      ([, item]) => item.theme ?? item.color
+    )
+    if (!colorConfig.length) return ""
+    return Object.entries(THEMES)
+      .map(
+        ([theme, prefix]) => `
 ${prefix} [data-chart=${id}] {
 ${colorConfig
   .map(([key, itemConfig]) => {
@@ -106,12 +102,17 @@ ${colorConfig
   .join("\n")}
 }
 `
-          )
-          .join("\n"),
-      }}
-    />
-  )
-}
+      )
+      .join("\n")
+  }, [id, config])
+
+  if (!css) {
+    return null
+  }
+
+  return <style dangerouslySetInnerHTML={{ __html: css }} />
+})
+ChartStyle.displayName = "ChartStyle"
 
 const ChartTooltip = RechartsPrimitive.Tooltip
 

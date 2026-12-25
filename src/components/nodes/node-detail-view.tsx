@@ -28,7 +28,7 @@ import { IssuesPanel } from "@/components/overview/issues-panel";
 import { NodeMetricCharts } from "@/components/charts/node-metrics-charts";
 import { useNodeDetail } from "@/lib/client/hooks";
 import { usePrefs } from "@/components/prefs";
-import { useNow } from "@/components/shared/use-mounted";
+import { RelativeTime } from "@/components/shared/relative-time";
 import {
   formatAgo,
   formatBytes,
@@ -54,7 +54,6 @@ export function NodeDetailView({ id }: { id: number }) {
   const [range, setRange] = React.useState<RangeKey>("6h");
   const { data, isError, error, refetch, isFetching } = useNodeDetail(id, range);
   const { prefs } = usePrefs();
-  const now = useNow();
 
   if (!data && !isError) return <PageSkeleton rows={2} />;
   if (!data && isError) {
@@ -79,7 +78,7 @@ export function NodeDetailView({ id }: { id: number }) {
   if (!data) return null;
 
   const { node } = data;
-  const clock = now || data.generatedAt;
+  const clock = data.generatedAt;
   const issues = computeNodeIssues(node, prefs.thresholds, data.panelVersion ?? "", clock);
   const memPct = percentOf(node.memUsed, node.memTotal);
   const diskPct = percentOf(node.diskUsed, node.diskTotal);
@@ -342,13 +341,13 @@ export function NodeDetailView({ id }: { id: number }) {
               <div>
                 <dt className="text-muted-foreground">最后上报</dt>
                 <dd className="mt-0.5 tnum" title={node.reportAt ? formatDateTime(node.reportAt) : undefined}>
-                  {node.reportAt ? formatAgo(node.reportAt, clock) : "—"}
+                  <RelativeTime ts={node.reportAt} fallback="—" />
                 </dd>
               </div>
               <div>
                 <dt className="text-muted-foreground">最后在线</dt>
                 <dd className="mt-0.5 tnum" title={node.lastSeenAt ? formatDateTime(node.lastSeenAt) : undefined}>
-                  {formatAgo(node.lastSeenAt, clock)}
+                  <RelativeTime ts={node.lastSeenAt} fallback="从未" />
                 </dd>
               </div>
               <div>

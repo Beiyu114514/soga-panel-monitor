@@ -16,10 +16,9 @@ import {
 } from "@/components/ui/select";
 import { ErrorState, PageHeader, PageSkeleton, WarningsAlert } from "@/components/shared/states";
 import { NodesTable } from "@/components/nodes/node-table";
-import { useOverview } from "@/lib/client/hooks";
+import { useNodes } from "@/lib/client/hooks";
 import { usePrefs } from "@/components/prefs";
-import { useNow } from "@/components/shared/use-mounted";
-import { computeNodeIssues } from "@/lib/shared/health";
+import { computeNodeIssues, type Issue } from "@/lib/shared/health";
 import { percentOf } from "@/lib/shared/format";
 
 type StatusFilter = "all" | "online" | "offline" | "attention";
@@ -28,9 +27,8 @@ type SortKey = "default" | "name" | "cpu" | "mem" | "disk" | "down" | "report";
 export function NodesView() {
   const sp = useSearchParams();
   const urlFilter: StatusFilter = sp.get("filter") === "attention" ? "attention" : "all";
-  const { data, isError, error, refetch } = useOverview();
+  const { data, isError, error, refetch } = useNodes();
   const { prefs } = usePrefs();
-  const now = useNow();
   const [q, setQ] = React.useState("");
   const [statusState, setStatusState] = React.useState<{ base: StatusFilter; value: StatusFilter }>({
     base: urlFilter,
@@ -42,7 +40,22 @@ export function NodesView() {
     [urlFilter],
   );
   const [sort, setSort] = React.useState<SortKey>("default");
-  const clock = now || data?.generatedAt || 0;
+  const clock = data?.generatedAt || 0;
+
+  const { issuesByNode, onlineCount, attentionCount } = React.useMemo(() => {
+    const map = new Map<number, Issue[]>();
+    let online = 0;
+    let attention = 0;
+    if (data) {
+      for (const n of data.nodes) {
+        if (n.online) online++;
+        const issues = computeNodeIssues(n, prefs.thresholds, data.panelVersion, clock);
+        map.set(n.id, issues);
+        if (issues.some((i) => i.severity !== "info")) attention++;
+      }
+    }
+    return { issuesByNode: map, onlineCount: online, attentionCount: attention };
+  }, [data, prefs.thresholds, clock]);
 
   const rows = React.useMemo(() => {
     if (!data) return [];
@@ -50,7 +63,7 @@ export function NodesView() {
     const list = data.nodes
       .map((n) => ({
         node: n,
-        issues: computeNodeIssues(n, prefs.thresholds, data.panelVersion, clock),
+        issues: issuesByNode.get(n.id) ?? [],
       }))
       .filter(({ node, issues }) => {
         if (needle) {
@@ -100,7 +113,7 @@ export function NodesView() {
         });
     }
     return sorted.map((x) => x.node);
-  }, [data, q, status, sort, prefs.thresholds, clock]);
+  }, [data, q, status, sort, issuesByNode]);
 
   if (!data && !isError) return <PageSkeleton rows={2} />;
   if (!data && isError) {
@@ -114,10 +127,8 @@ export function NodesView() {
   if (!data) return null;
 
   const total = data.nodes.length;
-  const online = data.nodes.filter((n) => n.online).length;
-  const attention = data.nodes.filter(
-    (n) => computeNodeIssues(n, prefs.thresholds, data.panelVersion, clock).some((i) => i.severity !== "info"),
-  ).length;
+  const online = onlineCount;
+  const attention = attentionCount;
   const filtersActive = q.trim() !== "" || status !== "all" || sort !== "default";
 
   return (
@@ -199,6 +210,7 @@ export function NodesView() {
             thresholds={prefs.thresholds}
             panelVersion={data.panelVersion}
             now={clock}
+            issuesByNode={issuesByNode}
             emptyText={
               status === "attention" && !q.trim()
                 ? "当前没有离线、异常或越过阈值的节点"

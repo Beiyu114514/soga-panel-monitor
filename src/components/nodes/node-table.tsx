@@ -1,23 +1,26 @@
 "use client";
 
+import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ChevronRight, TriangleAlert } from "lucide-react";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Meter } from "@/components/shared/meter";
+import { RelativeTime } from "@/components/shared/relative-time";
 import { InstanceStatusBadge, NodeStatusBadge } from "@/components/shared/status-badge";
 import { formatAgo, formatCount, formatDateTime, formatPercent, formatRate, percentOf } from "@/lib/shared/format";
 import type { NodeDTO } from "@/lib/shared/dto";
-import type { Thresholds } from "@/lib/shared/health";
+import type { Issue, Thresholds } from "@/lib/shared/health";
 import { computeNodeIssues } from "@/lib/shared/health";
 import { cn } from "@/lib/utils";
 
-export function NodesTable({
+export const NodesTable = React.memo(function NodesTable({
   nodes,
   thresholds,
   panelVersion,
   now,
+  issuesByNode,
   compact = false,
   emptyText = "没有符合条件的节点",
 }: {
@@ -25,6 +28,7 @@ export function NodesTable({
   thresholds: Thresholds;
   panelVersion: string;
   now: number;
+  issuesByNode?: Map<number, Issue[]>;
   compact?: boolean;
   emptyText?: string;
 }) {
@@ -54,7 +58,7 @@ export function NodesTable({
         </TableHeader>
         <TableBody>
           {nodes.map((n) => {
-            const issues = computeNodeIssues(n, thresholds, panelVersion, now);
+            const issues = issuesByNode?.get(n.id) ?? computeNodeIssues(n, thresholds, panelVersion, now);
             const warnCount = issues.filter((i) => i.severity !== "info").length;
             const memPct = percentOf(n.memUsed, n.memTotal);
             const diskPct = percentOf(n.diskUsed, n.diskTotal);
@@ -167,9 +171,11 @@ export function NodesTable({
                 )}
                 {!compact && (
                   <TableCell className="pr-4 text-right text-xs whitespace-nowrap tnum">
-                    <span className={cn(n.online ? "text-muted-foreground" : "font-medium text-critical")}>
-                      {formatAgo(n.reportAt ?? n.lastSeenAt, now)}
-                    </span>
+                    <RelativeTime
+                      ts={n.reportAt ?? n.lastSeenAt}
+                      fallback="从未"
+                      className={cn(n.online ? "text-muted-foreground" : "font-medium text-critical")}
+                    />
                     <ChevronRight className="ml-1 inline size-3.5 text-muted-foreground/40 transition-transform group-hover:translate-x-0.5 group-hover:text-muted-foreground" />
                   </TableCell>
                 )}
@@ -180,7 +186,7 @@ export function NodesTable({
       </Table>
     </div>
   );
-}
+});
 
 export function NodeFacts({ node, now }: { node: NodeDTO; now: number }) {
   return (

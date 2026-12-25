@@ -14,14 +14,11 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { REFRESH_OPTIONS, usePrefs } from "@/components/prefs";
 import { useRefreshAll } from "@/lib/client/hooks";
-import { formatAgo } from "@/lib/shared/format";
-import { useMounted, useNow } from "@/components/shared/use-mounted";
+import { RelativeTime } from "@/components/shared/relative-time";
 import { cn } from "@/lib/utils";
 
 export function RefreshControls({ updatedAt, fetching }: { updatedAt: number; fetching: boolean }) {
   const { prefs, setRefreshSec } = usePrefs();
-  const now = useNow();
-  const mounted = useMounted();
   const refresh = useRefreshAll();
   const paused = prefs.refreshSec === 0;
   const busy = fetching || refresh.isPending;
@@ -35,9 +32,7 @@ export function RefreshControls({ updatedAt, fetching }: { updatedAt: number; fe
           )}
           <span className={cn("relative inline-flex size-1.5 rounded-full", paused ? "bg-muted-foreground/50" : "bg-good")} />
         </span>
-        <span className="tnum" suppressHydrationWarning>
-          {mounted && updatedAt ? `更新于 ${formatAgo(updatedAt, now)}` : "等待数据"}
-        </span>
+        <RelativeTime ts={updatedAt} prefix="更新于 " fallback="等待数据" className="tnum" />
       </div>
 
       <DropdownMenu>

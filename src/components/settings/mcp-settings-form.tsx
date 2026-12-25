@@ -7,7 +7,8 @@ import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle }
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { useHealth, useMcpProbe, useMcpSettings, useMcpSettingsSave } from "@/lib/client/hooks";
+import { useMcpProbe, useMcpSettings, useMcpSettingsSave } from "@/lib/client/hooks";
+import { useAppMeta } from "@/components/shell/app-shell";
 import { formatDateTime } from "@/lib/shared/format";
 import { cn } from "@/lib/utils";
 
@@ -22,8 +23,7 @@ export function McpSettingsForm() {
   const save = useMcpSettingsSave();
   const probe = useMcpProbe();
   const [message, setMessage] = React.useState<{ tone: "good" | "bad" | "info"; text: string } | null>(null);
-  const { data: health } = useHealth();
-  const demo = health?.demo ?? false;
+  const { demo } = useAppMeta();
 
   const data = settings.data;
   const effective = data?.effective;
