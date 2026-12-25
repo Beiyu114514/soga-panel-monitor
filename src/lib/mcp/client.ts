@@ -68,6 +68,7 @@ const health: Health = (g.__sogaHealth ??= {
 class Gate {
   private running = 0;
   private lastStart = 0;
+  private timer: ReturnType<typeof setTimeout> | null = null;
   private queue: Array<() => void> = [];
   constructor(
     private max: number,
@@ -77,7 +78,12 @@ class Gate {
     if (this.running >= this.max || this.queue.length === 0) return;
     const wait = Math.max(0, this.lastStart + this.spacingMs - Date.now());
     if (wait > 0) {
-      setTimeout(() => this.pump(), wait);
+      if (!this.timer) {
+        this.timer = setTimeout(() => {
+          this.timer = null;
+          this.pump();
+        }, wait);
+      }
       return;
     }
     const next = this.queue.shift()!;
@@ -264,6 +270,24 @@ async function invokeWithRetry(
   }
 }
 
+function cacheGet(key: string): CacheEntry | undefined {
+  const entry = cache.get(key);
+  if (entry !== undefined) {
+    cache.delete(key);
+    cache.set(key, entry);
+  }
+  return entry;
+}
+
+function cacheSet(key: string, entry: CacheEntry) {
+  cache.delete(key);
+  cache.set(key, entry);
+  if (cache.size > 400) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+}
+
 /**
  * Call a whitelisted read-only tool, with an in-process TTL cache and
  * in-flight de-duplication. Never accepts a tool name from user input.
@@ -279,9 +303,11 @@ export async function callTool<S extends z.ZodTypeAny>(
   }
   const cacheKey = `${name}:${JSON.stringify(args)}`;
   const ttl = options.cacheMs ?? 0;
-  const entry = cache.get(cacheKey);
-  if (ttl > 0 && !options.fresh && entry && Date.now() - entry.at < ttl) {
-    return { data: schema.parse(entry.value), at: entry.at, stale: false };
+  if (ttl > 0 && !options.fresh) {
+    const entry = cacheGet(cacheKey);
+    if (entry && Date.now() - entry.at < ttl) {
+      return { data: entry.value as z.infer<S>, at: entry.at, stale: false };
+    }
   }
   let p = inflight.get(cacheKey) as Promise<z.infer<S>> | undefined;
   if (!p || options.fresh) {
@@ -289,12 +315,8 @@ export async function callTool<S extends z.ZodTypeAny>(
     const next = invokeWithRetry(name, args, options.timeoutMs ?? 25_000)
       .then((raw) => {
         const parsed = schema.parse(raw);
-        if ((g.__sogaEpoch ?? 0) === reqEpoch) {
-          cache.set(cacheKey, { value: parsed, at: Date.now() });
-          if (cache.size > 400) {
-            const oldest = cache.keys().next().value;
-            if (oldest) cache.delete(oldest);
-          }
+        if (ttl > 0 && (g.__sogaEpoch ?? 0) === reqEpoch && inflight.get(cacheKey) === next) {
+          cacheSet(cacheKey, { value: parsed, at: Date.now() });
         }
         return parsed;
       })
@@ -306,12 +328,14 @@ export async function callTool<S extends z.ZodTypeAny>(
   }
   try {
     const data = await p;
-    return { data, at: cache.get(cacheKey)?.at ?? Date.now(), stale: false };
+    return { data, at: (ttl > 0 ? cache.get(cacheKey)?.at : undefined) ?? Date.now(), stale: false };
   } catch (err) {
     // Serve last known good value when the panel is busy or unreachable.
-    const last = cache.get(cacheKey);
-    if (last && ttl > 0) {
-      return { data: schema.parse(last.value), at: last.at, stale: true };
+    if (ttl > 0) {
+      const last = cacheGet(cacheKey);
+      if (last) {
+        return { data: last.value as z.infer<S>, at: last.at, stale: true };
+      }
     }
     throw err;
   }

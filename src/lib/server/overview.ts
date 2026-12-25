@@ -1,14 +1,13 @@
 import "server-only";
 import type { OverviewDTO } from "@/lib/shared/dto";
-import { buildSogaNodeIndex, fetchPanelSnapshot } from "@/lib/server/panel-map";
+import { fetchIndexedPanelSnapshot } from "@/lib/server/panel-map";
 import { mapNode, mapPanelHost } from "@/lib/server/dto-map";
 import { getFleetTrend } from "@/lib/server/trend";
 import { getFleetAccessHour, toAccessHourDTO } from "@/lib/server/access";
 
 export async function getOverview(opts: { fresh?: boolean } = {}): Promise<OverviewDTO> {
   const warnings: string[] = [];
-  const snapshot = await fetchPanelSnapshot({ fresh: opts.fresh });
-  const idx = buildSogaNodeIndex(snapshot);
+  const { snapshot, index: idx } = await fetchIndexedPanelSnapshot({ fresh: opts.fresh });
   const now = Date.now();
   const nodes = snapshot.nodes.map((n) => mapNode(snapshot, idx, n, now));
 

@@ -2,7 +2,17 @@ import "server-only";
 import fs from "node:fs";
 import { callTool } from "@/lib/mcp/client";
 import { AccessQuerySchema, type AccessRow } from "@/lib/soga/types";
-import { dbPath, ensureTrackerDomains, getMeta, matchTracker, openDb, setMeta, storeEnabled } from "@/lib/server/db";
+import {
+  dbPath,
+  ensureTrackerDomains,
+  getMeta,
+  matchTracker,
+  openDb,
+  setMeta,
+  storeEnabled,
+  trackerDomainCount,
+} from "@/lib/server/db";
+import { invalidateMemoPrefix } from "@/lib/server/memo";
 
 /**
  * Low-rate collector for the local SQLite history store.
@@ -188,6 +198,8 @@ function insertBucket(bucket: number, data: { total: number; up: number; down: n
     conn.exec("ROLLBACK");
     throw err;
   }
+  invalidateMemoPrefix("awareness:");
+  invalidateMemoPrefix("access-history");
   return inserted;
 }
 
@@ -248,6 +260,8 @@ function purgeOld(now: number) {
     conn.exec("ROLLBACK");
     throw err;
   }
+  invalidateMemoPrefix("awareness:");
+  invalidateMemoPrefix("access-history");
   setMeta("last_purge_at", String(now));
   try {
     conn.exec("PRAGMA wal_checkpoint(PASSIVE)");
@@ -441,14 +455,23 @@ export function collectorStatus(): CollectorStatus {
   try {
     const conn = db();
     const st = readState();
-    const range = conn.prepare("SELECT MIN(bucket_ts) AS a, MAX(bucket_ts) AS b FROM samples").get() as {
+    const range = conn
+      .prepare(
+        "SELECT (SELECT MIN(bucket_ts) FROM samples) AS a, (SELECT MAX(bucket_ts) FROM samples) AS b",
+      )
+      .get() as {
       a: number | null;
       b: number | null;
     };
     const samples = (conn.prepare("SELECT COUNT(*) AS c FROM samples").get() as { c: number }).c;
-    const ok = (conn.prepare("SELECT COUNT(*) AS c FROM cycles WHERE ok = 1").get() as { c: number }).c;
-    const failed = (conn.prepare("SELECT COUNT(*) AS c FROM cycles WHERE ok = 0").get() as { c: number }).c;
-    const domains = (conn.prepare("SELECT COUNT(*) AS c FROM tracker_domains").get() as { c: number }).c;
+    const cycleCounts = conn
+      .prepare(
+        `SELECT COALESCE(SUM(CASE WHEN ok = 1 THEN 1 ELSE 0 END), 0) AS ok,
+                COALESCE(SUM(CASE WHEN ok = 0 THEN 1 ELSE 0 END), 0) AS failed
+         FROM cycles`,
+      )
+      .get() as { ok: number; failed: number };
+    const domains = trackerDomainCount();
     return {
       ...base,
       running: Boolean(st.running),
@@ -462,8 +485,8 @@ export function collectorStatus(): CollectorStatus {
       lastBucket: range.b ?? null,
       firstBucket: range.a ?? null,
       samples,
-      cyclesOk: ok,
-      cyclesFailed: failed,
+      cyclesOk: cycleCounts.ok,
+      cyclesFailed: cycleCounts.failed,
       trackerDomains: domains,
       dbSizeBytes: dbFileSize(),
     };

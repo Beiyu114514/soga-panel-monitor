@@ -157,6 +157,14 @@ export type FleetStatusDTO = {
   stale: boolean;
 };
 
+export type NodesListDTO = {
+  generatedAt: number;
+  panelTime: number;
+  panelVersion: string;
+  nodes: NodeDTO[];
+  warnings: string[];
+};
+
 export type OverviewDTO = {
   generatedAt: number;
   panelTime: number;
@@ -267,6 +275,15 @@ export type AccessResponseDTO = {
   fetchedAt: number;
   stale: boolean;
   warnings: string[];
+};
+
+export type InventorySummaryDTO = {
+  confs: number;
+  certs: number;
+  versions: number;
+  stacks: number;
+  fetchedAt: number;
+  warnings?: string[];
 };
 
 export type InventoryDTO = {

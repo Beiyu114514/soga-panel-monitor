@@ -4,6 +4,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { SCHEMA_SQL, SCHEMA_VERSION } from "@/lib/server/schema";
 import { CURATED_TRACKER_CATEGORIES } from "@/lib/server/tracker-categories";
+import { invalidateMemoPrefix } from "@/lib/server/memo";
 
 /**
  * Local SQLite history store (node:sqlite, no native build step).
@@ -22,6 +23,8 @@ const g = globalThis as unknown as {
   __sogaDbError?: string | null;
   __sogaDbPath?: string;
   __sogaDomainsStamp?: string;
+  __sogaDomainsCount?: number;
+  __sogaTrackerEpoch?: number;
 };
 
 export function storeEnabled(): boolean {
@@ -75,6 +78,7 @@ export function openDb(): DatabaseSync {
     db.exec("PRAGMA synchronous = NORMAL");
     db.exec("PRAGMA busy_timeout = 5000");
     db.exec("PRAGMA cache_size = -32768");
+    db.exec("PRAGMA temp_store = MEMORY");
     const versionRow = db.prepare("PRAGMA user_version").get() as { user_version?: number } | undefined;
     const existingVersion = versionRow?.user_version ?? 0;
     if (existingVersion > SCHEMA_VERSION) {
@@ -123,8 +127,12 @@ export function closeDb() {
   g.__sogaDb = undefined;
   g.__sogaDbPath = undefined;
   g.__sogaDomainsStamp = undefined;
+  g.__sogaDomainsCount = undefined;
+  g.__sogaTrackerEpoch = (g.__sogaTrackerEpoch ?? 0) + 1;
   g2.__sogaTrackerSet = undefined;
   g2.__sogaTrackerVersion = undefined;
+  g2.__sogaTrackerStmt = undefined;
+  g2.__sogaMatchCache?.clear();
 }
 
 export function getMeta(key: string): string | null {
@@ -138,6 +146,105 @@ export function setMeta(key: string, value: string) {
     .run(key, value);
 }
 
+const CURATED_MAP = new Map<string, string>(Object.entries(CURATED_TRACKER_CATEGORIES));
+
+function curatedCategoryFor(domain: string): string | null {
+  const parts = domain.split(".");
+  for (let i = 0; i <= parts.length - 2; i++) {
+    const hit = CURATED_MAP.get(parts.slice(i).join("."));
+    if (hit) return hit;
+  }
+  return null;
+}
+
+/**
+ * Incrementally sync the `source = 'bundled'` rows in `tracker_domains` with
+ * `target` (mutating `target` to hold only inserted/changed entries) so daily
+ * updates avoid rewriting unchanged rows.
+ */
+function syncBundledTrackerTable(db: DatabaseSync, target: Map<string, string>): number {
+  const now = Date.now();
+  const toDelete: string[] = [];
+  for (const r of db.prepare("SELECT domain, category FROM tracker_domains WHERE source = 'bundled'").iterate() as Iterable<{
+    domain: string;
+    category: string;
+  }>) {
+    const nextCat = target.get(r.domain);
+    if (nextCat === undefined) {
+      toDelete.push(r.domain);
+    } else if (nextCat === r.category) {
+      target.delete(r.domain);
+    }
+  }
+  if (toDelete.length > 0 || target.size > 0) {
+    const del = db.prepare("DELETE FROM tracker_domains WHERE domain = ? AND source = 'bundled'");
+    const ins = db.prepare(
+      "INSERT INTO tracker_domains (domain, category, source, updated_at) VALUES (?, ?, 'bundled', ?) ON CONFLICT(domain) DO UPDATE SET category = excluded.category, source = 'bundled', updated_at = excluded.updated_at",
+    );
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      for (const domain of toDelete) del.run(domain);
+      for (const [domain, category] of target) ins.run(domain, category, now);
+      db.exec("COMMIT");
+    } catch (err) {
+      db.exec("ROLLBACK");
+      throw err;
+    }
+  }
+  const count = (db.prepare("SELECT COUNT(*) AS c FROM tracker_domains").get() as { c: number }).c;
+  g.__sogaDomainsCount = count;
+  g.__sogaTrackerEpoch = (g.__sogaTrackerEpoch ?? 0) + 1;
+  g2.__sogaTrackerSet = undefined;
+  g2.__sogaTrackerVersion = undefined;
+  g2.__sogaMatchCache?.clear();
+  invalidateMemoPrefix("awareness:");
+  return count;
+}
+
+/**
+ * Sync an already-parsed domain map directly into SQLite (used by domain-sync
+ * to avoid re-reading and regex-parsing the 12 MB file it just wrote).
+ */
+export function replaceTrackerDomains(
+  entries: Map<string, string | null>,
+  file: string = trackerFilePath(),
+): { count: number; error: string | null } {
+  const db = openDb();
+  const domains = new Map<string, string>();
+  for (const [domain, explicit] of entries) {
+    domains.set(domain, explicit || curatedCategoryFor(domain) || "blocklist");
+  }
+  for (const [d, cat] of CURATED_MAP) if (!domains.has(d)) domains.set(d, cat);
+  if (domains.size === 0) {
+    return { count: trackerDomainCount(), error: "公开域名库为空或格式不正确" };
+  }
+  let stamp = "";
+  try {
+    const st = fs.statSync(/* turbopackIgnore: true */ file);
+    stamp = `${st.mtimeMs}:${st.size}`;
+  } catch {
+    stamp = "";
+  }
+  try {
+    const count = syncBundledTrackerTable(db, domains);
+    setMeta("tracker_source", file);
+    if (stamp) setMeta("tracker_stamp", stamp);
+    g.__sogaDomainsStamp = stamp || undefined;
+    return { count, error: null };
+  } catch (err) {
+    invalidateTrackerDomainsCache();
+    return { count: g.__sogaDomainsCount ?? 0, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+/** Cached row count of `tracker_domains`, avoiding repeated full B-tree scans. */
+export function trackerDomainCount(): number {
+  if (g.__sogaDomainsCount !== undefined) return g.__sogaDomainsCount;
+  const count = (openDb().prepare("SELECT COUNT(*) AS c FROM tracker_domains").get() as { c: number }).c;
+  g.__sogaDomainsCount = count;
+  return count;
+}
+
 /**
  * Load the bundled tracker list into SQLite the first time, and again when the
  * file changes (mtime + size). Domains that were added locally with another
@@ -147,35 +254,36 @@ export function ensureTrackerDomains(): { count: number; loaded: boolean; error:
   const db = openDb();
   const file = trackerFilePath();
   seedTrackerFileIfMissing(file);
-  const existing = (db.prepare("SELECT COUNT(*) AS c FROM tracker_domains").get() as { c: number }).c;
-  const persistedStamp = g.__sogaDomainsStamp ?? (getMeta("tracker_source") === file ? getMeta("tracker_stamp") : null);
   let stamp = "missing";
-  let text = "";
   try {
     const st = fs.statSync(/* turbopackIgnore: true */ file);
     stamp = `${st.mtimeMs}:${st.size}`;
-    if (persistedStamp === stamp && existing > 0) {
-      g.__sogaDomainsStamp = stamp;
-      return { count: existing, loaded: false, error: null };
-    }
-    text = fs.readFileSync(/* turbopackIgnore: true */ file, "utf8");
   } catch {
     stamp = "missing";
+  }
+  // Fast path: in-memory stamp matches and we already know the count — zero SQL queries.
+  if (stamp !== "missing" && g.__sogaDomainsStamp === stamp && (g.__sogaDomainsCount ?? 0) > 0) {
+    return { count: g.__sogaDomainsCount!, loaded: false, error: null };
+  }
+  const existing = trackerDomainCount();
+  const persistedStamp = g.__sogaDomainsStamp ?? (getMeta("tracker_source") === file ? getMeta("tracker_stamp") : null);
+  if (stamp !== "missing" && persistedStamp === stamp && existing > 0) {
+    g.__sogaDomainsStamp = stamp;
+    return { count: existing, loaded: false, error: null };
+  }
+  let text = "";
+  if (stamp !== "missing") {
+    try {
+      text = fs.readFileSync(/* turbopackIgnore: true */ file, "utf8");
+    } catch {
+      stamp = "missing";
+    }
   }
   if (stamp === "missing" || !text) {
     return { count: existing, loaded: false, error: existing === 0 ? `找不到公开域名库文件 ${file}` : null };
   }
   // Parse lazily to keep this module free of a client-shared import cycle.
   const valid = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/;
-  const curated = new Map<string, string>(Object.entries(CURATED_TRACKER_CATEGORIES));
-  const curatedCategory = (domain: string): string | null => {
-    const parts = domain.split(".");
-    for (let i = 0; i <= parts.length - 2; i++) {
-      const hit = curated.get(parts.slice(i).join("."));
-      if (hit) return hit;
-    }
-    return null;
-  };
   const domains = new Map<string, string>();
   for (const rawLine of text.split(/\r?\n/)) {
     let line = rawLine.trim();
@@ -185,49 +293,40 @@ export function ensureTrackerDomains(): { count: number; loaded: boolean; error:
     const d = (hostPart ?? "").toLowerCase().replace(/:\d+$/, "").replace(/\.$/, "");
     if (!valid.test(d) || domains.has(d)) continue;
     const cat = (catPart ?? "").trim().toLowerCase();
-    domains.set(d, cat || curatedCategory(d) || "blocklist");
+    domains.set(d, cat || curatedCategoryFor(d) || "blocklist");
   }
   // Always include the curated suffixes even if the list file lacks them.
-  for (const [d, cat] of curated) if (!domains.has(d)) domains.set(d, cat);
+  for (const [d, cat] of CURATED_MAP) if (!domains.has(d)) domains.set(d, cat);
   if (domains.size === 0) {
     return { count: existing, loaded: false, error: "公开域名库为空或格式不正确" };
   }
-  const now = Date.now();
-  const ins = db.prepare(
-    "INSERT INTO tracker_domains (domain, category, source, updated_at) VALUES (?, ?, 'bundled', ?) ON CONFLICT(domain) DO UPDATE SET category = excluded.category, source = 'bundled', updated_at = excluded.updated_at",
-  );
-  db.exec("BEGIN");
   try {
-    db.exec("DELETE FROM tracker_domains WHERE source = 'bundled'");
-    for (const [domain, category] of domains) ins.run(domain, category, now);
-    db.exec("COMMIT");
+    const count = syncBundledTrackerTable(db, domains);
+    setMeta("tracker_source", file);
+    setMeta("tracker_stamp", stamp);
+    g.__sogaDomainsStamp = stamp;
+    return { count, loaded: true, error: null };
   } catch (err) {
-    db.exec("ROLLBACK");
     return { count: existing, loaded: false, error: err instanceof Error ? err.message : String(err) };
   }
-  setMeta("tracker_source", file);
-  setMeta("tracker_stamp", stamp);
-  g.__sogaDomainsStamp = stamp;
-  const count = (db.prepare("SELECT COUNT(*) AS c FROM tracker_domains").get() as { c: number }).c;
-  return { count, loaded: true, error: null };
 }
 
 export type TrackerMatch = { category: string; domain: string };
 
-/** Loads the domain set once per process for in-memory suffix matching. */
+const MATCH_CACHE_MAX = 4096;
+
+/** Per-process tracker lookup caches (avoid holding all 418k domains in V8 heap). */
 const g2 = globalThis as unknown as {
   __sogaTrackerSet?: Map<string, string>;
-  __sogaTrackerVersion?: string;
+  __sogaTrackerVersion?: number;
+  __sogaTrackerStmt?: ReturnType<DatabaseSync["prepare"]>;
+  __sogaMatchCache?: Map<string, TrackerMatch | null>;
 };
 
 export function trackerSet(): Map<string, string> {
+  const epoch = g.__sogaTrackerEpoch ?? 0;
+  if (g2.__sogaTrackerSet && g2.__sogaTrackerVersion === epoch) return g2.__sogaTrackerSet;
   const db = openDb();
-  const row = db.prepare("SELECT COUNT(*) AS c, MAX(updated_at) AS u FROM tracker_domains").get() as {
-    c: number;
-    u: number | null;
-  };
-  const version = `${row.u ?? 0}:${row.c}`;
-  if (g2.__sogaTrackerSet && g2.__sogaTrackerVersion === version) return g2.__sogaTrackerSet;
   const set = new Map<string, string>();
   for (const r of db.prepare("SELECT domain, category FROM tracker_domains").iterate() as Iterable<{
     domain: string;
@@ -236,15 +335,18 @@ export function trackerSet(): Map<string, string> {
     set.set(r.domain, r.category);
   }
   g2.__sogaTrackerSet = set;
-  g2.__sogaTrackerVersion = version;
+  g2.__sogaTrackerVersion = epoch;
   return set;
 }
 
 /** Drop in-memory/DB file stamps so the next ensureTrackerDomains() re-reads the file. */
 export function invalidateTrackerDomainsCache() {
   g.__sogaDomainsStamp = undefined;
+  g.__sogaDomainsCount = undefined;
+  g.__sogaTrackerEpoch = (g.__sogaTrackerEpoch ?? 0) + 1;
   g2.__sogaTrackerSet = undefined;
   g2.__sogaTrackerVersion = undefined;
+  g2.__sogaMatchCache?.clear();
   try {
     if (storeEnabled()) setMeta("tracker_stamp", "");
   } catch {
@@ -255,12 +357,29 @@ export function invalidateTrackerDomainsCache() {
 export function matchTracker(host: string): TrackerMatch | null {
   const h = host.toLowerCase().replace(/:\d+$/, "").replace(/\.$/, "");
   if (!h || !h.includes(".") || h.startsWith("[") || /^\d+\.\d+\.\d+\.\d+$/.test(h)) return null;
-  const set = trackerSet();
+  const cache = (g2.__sogaMatchCache ??= new Map());
+  if (cache.has(h)) {
+    const hit = cache.get(h) ?? null;
+    cache.delete(h);
+    cache.set(h, hit);
+    return hit;
+  }
+  const db = openDb();
+  const stmt = (g2.__sogaTrackerStmt ??= db.prepare("SELECT category FROM tracker_domains WHERE domain = ?"));
   const parts = h.split(".");
+  let match: TrackerMatch | null = null;
   for (let i = 0; i <= parts.length - 2; i++) {
     const candidate = parts.slice(i).join(".");
-    const category = set.get(candidate);
-    if (category) return { category, domain: candidate };
+    const row = stmt.get(candidate) as { category?: string } | undefined;
+    if (row?.category) {
+      match = { category: row.category, domain: candidate };
+      break;
+    }
   }
-  return null;
+  cache.set(h, match);
+  if (cache.size > MATCH_CACHE_MAX) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  return match;
 }

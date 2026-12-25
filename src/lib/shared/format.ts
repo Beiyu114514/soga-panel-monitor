@@ -33,9 +33,11 @@ export function percentOf(used: number | null | undefined, total: number | null 
   return (used / total) * 100;
 }
 
+const countFormatter = new Intl.NumberFormat("en-US");
+
 export function formatCount(n: number | null | undefined): string {
   if (n == null || !Number.isFinite(n)) return "—";
-  return new Intl.NumberFormat("en-US").format(Math.round(n));
+  return countFormatter.format(Math.round(n));
 }
 
 export function formatInt(n: number | null | undefined): string {
@@ -69,20 +71,50 @@ export function formatAgo(ts: number | null | undefined, now: number): string {
   return `${Math.floor(diff / 86_400_000)} 天前`;
 }
 
-const dtfCache = new Map<string, Intl.DateTimeFormat>();
-function dtf(options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
-  const key = `${TZ}:${JSON.stringify(options)}`;
-  let f = dtfCache.get(key);
-  if (!f) {
-    f = new Intl.DateTimeFormat("zh-CN", { timeZone: TZ, hourCycle: "h23", ...options });
-    dtfCache.set(key, f);
+function createDtf(options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
+  try {
+    return new Intl.DateTimeFormat("zh-CN", { timeZone: TZ, hourCycle: "h23", ...options });
+  } catch {
+    try {
+      return new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", hourCycle: "h23", ...options });
+    } catch {
+      return new Intl.DateTimeFormat("zh-CN", { hourCycle: "h23", ...options });
+    }
   }
-  return f;
 }
 
-function parts(ts: number, options: Intl.DateTimeFormatOptions): Record<string, string> {
+const dtfDateTime = createDtf({
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+});
+const dtfShortDateTime = createDtf({
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+const dtfClock = createDtf({
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+});
+const dtfHm = createDtf({
+  hour: "2-digit",
+  minute: "2-digit",
+});
+const dtfMdh = createDtf({
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+});
+
+function partsFrom(formatter: Intl.DateTimeFormat, ts: number): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const p of dtf(options).formatToParts(new Date(ts))) {
+  for (const p of formatter.formatToParts(ts)) {
     if (p.type !== "literal") out[p.type] = p.value;
   }
   return out;
@@ -90,50 +122,43 @@ function parts(ts: number, options: Intl.DateTimeFormatOptions): Record<string, 
 
 export function formatDateTime(ts: number | null | undefined): string {
   if (!ts) return "—";
-  const p = parts(ts, {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  });
+  const p = partsFrom(dtfDateTime, ts);
   return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}:${p.second}`;
 }
 
 export function formatShortDateTime(ts: number | null | undefined): string {
   if (!ts) return "—";
-  const p = parts(ts, { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+  const p = partsFrom(dtfShortDateTime, ts);
   return `${p.month}-${p.day} ${p.hour}:${p.minute}`;
 }
 
 export function formatClock(ts: number | null | undefined): string {
   if (!ts) return "—";
-  const p = parts(ts, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  const p = partsFrom(dtfClock, ts);
   return `${p.hour}:${p.minute}:${p.second}`;
 }
 
 export function formatAxisTime(ts: number, spanMs: number): string {
-  if (spanMs <= 6 * 3600_000) {
-    const p = parts(ts, { hour: "2-digit", minute: "2-digit" });
-    return `${p.hour}:${p.minute}`;
-  }
   if (spanMs <= 24 * 3600_000 + 60_000) {
-    const p = parts(ts, { hour: "2-digit", minute: "2-digit" });
+    const p = partsFrom(dtfHm, ts);
     return `${p.hour}:${p.minute}`;
   }
-  const p = parts(ts, { month: "2-digit", day: "2-digit", hour: "2-digit" });
+  const p = partsFrom(dtfMdh, ts);
   return `${p.month}-${p.day} ${p.hour}:00`;
 }
 
+let cachedTzLabel: string | null = null;
 export function tzLabel(): string {
+  if (cachedTzLabel !== null) return cachedTzLabel;
   try {
-    return new Intl.DateTimeFormat("en", { timeZone: TZ, timeZoneName: "short" })
-      .formatToParts(new Date())
-      .find((p) => p.type === "timeZoneName")?.value ?? TZ;
+    cachedTzLabel =
+      new Intl.DateTimeFormat("en", { timeZone: TZ, timeZoneName: "short" })
+        .formatToParts(new Date())
+        .find((p) => p.type === "timeZoneName")?.value ?? TZ;
   } catch {
-    return TZ;
+    cachedTzLabel = TZ;
   }
+  return cachedTzLabel;
 }
 
 export function clamp(n: number, min: number, max: number): number {

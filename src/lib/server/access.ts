@@ -17,7 +17,7 @@ import {
   maxPagesFor,
   SAMPLE_PAGE_SIZE,
 } from "@/lib/shared/access-params";
-import { buildSogaNodeIndex, fetchPanelSnapshot, type SogaNodeIndex } from "@/lib/server/panel-map";
+import { fetchIndexedPanelSnapshot, type SogaNodeIndex } from "@/lib/server/panel-map";
 import { memo } from "@/lib/server/memo";
 import { getAccessHistory } from "@/lib/server/access-history";
 
@@ -66,13 +66,7 @@ function aggregateSample(rows: AccessRow[], idx: SogaNodeIndex) {
 
 async function getAccessLive(query: AccessQueryDTO): Promise<AccessResponseDTO> {
   const warnings: string[] = [];
-  const snapshot = await fetchPanelSnapshot();
-  const idx = buildSogaNodeIndex(snapshot);
-  const nodeOptions = snapshot.nodes.map((n) => ({
-    nodeId: n.id,
-    name: n.name,
-    sogaNodeIds: idx.byPanelNode.get(n.id) ?? [],
-  }));
+  const { index: idx, nodeOptions } = await fetchIndexedPanelSnapshot();
 
   const { from, to } = accessWindow(query.range);
   const maxPages = maxPagesFor(query.pageSize);
@@ -109,30 +103,60 @@ async function getAccessLive(query: AccessQueryDTO): Promise<AccessResponseDTO> 
   const mainArgs = { ...base, page, page_size: query.pageSize, sort: query.sort, desc: query.desc };
   const sampleArgs = { ...base, page: 1, page_size: SAMPLE_PAGE_SIZE, sort: "down", desc: true };
 
-  const [main, sample] = await Promise.allSettled([
-    callTool("access_log.query", mainArgs, AccessQuerySchema, { cacheMs: 40_000, timeoutMs: 20_000 }),
-    callTool("access_log.query", sampleArgs, AccessQuerySchema, { cacheMs: 60_000, timeoutMs: 20_000 }),
-  ]);
+  // When requesting page 1 sorted by down DESC, the 200-row sample is a strict
+  // superset of the detail page and carries the exact totals — skip the second
+  // serialized accessGate call (saves >= 900ms + 1 ClickHouse query).
+  const canReuseSample = page === 1 && query.sort === "down" && query.desc && query.pageSize <= SAMPLE_PAGE_SIZE;
 
-  if (main.status === "rejected") throw main.reason;
+  let rows: AccessRowDTO[];
+  let sampleData: { size: number; hosts: AccessSampleHost[]; nodes: AccessSampleNode[] };
+  let total: number;
+  let up: number;
+  let down: number;
+  let fetchedAt: number;
+  let stale: boolean;
 
-  const rows = main.value.data.list.map((r) => enrich(r, idx));
-  let sampleData = { size: 0, hosts: [] as AccessSampleHost[], nodes: [] as AccessSampleNode[] };
-  if (sample.status === "fulfilled") {
-    sampleData = aggregateSample(sample.value.data.list, idx);
+  if (canReuseSample) {
+    const combined = await callTool("access_log.query", sampleArgs, AccessQuerySchema, {
+      cacheMs: 40_000,
+      timeoutMs: 20_000,
+    });
+    rows = combined.data.list.slice(0, query.pageSize).map((r) => enrich(r, idx));
+    sampleData = aggregateSample(combined.data.list, idx);
+    total = combined.data.total;
+    up = combined.data.up;
+    down = combined.data.down;
+    fetchedAt = combined.at;
+    stale = combined.stale;
   } else {
-    warnings.push("Top 主机/节点样本暂未取到，不影响连接明细与总量");
+    const [main, sample] = await Promise.allSettled([
+      callTool("access_log.query", mainArgs, AccessQuerySchema, { cacheMs: 40_000, timeoutMs: 20_000 }),
+      callTool("access_log.query", sampleArgs, AccessQuerySchema, { cacheMs: 60_000, timeoutMs: 20_000 }),
+    ]);
+
+    if (main.status === "rejected") throw main.reason;
+
+    rows = main.value.data.list.map((r) => enrich(r, idx));
+    sampleData = { size: 0, hosts: [], nodes: [] };
+    if (sample.status === "fulfilled") {
+      sampleData = aggregateSample(sample.value.data.list, idx);
+    } else {
+      warnings.push("Top 主机/节点样本暂未取到，不影响连接明细与总量");
+    }
+    total = main.value.data.total;
+    up = main.value.data.up;
+    down = main.value.data.down;
+    fetchedAt = Math.min(main.value.at, sample.status === "fulfilled" ? sample.value.at : main.value.at);
+    stale = main.value.stale || (sample.status === "fulfilled" && sample.value.stale);
   }
 
-  const stale = main.value.stale || (sample.status === "fulfilled" && sample.value.stale);
-  const total = main.value.data.total;
   if (total > MAX_PAGE_PRODUCT) {
     warnings.push(`匹配 ${total.toLocaleString("en-US")} 条连接，仅能翻看前 ${MAX_PAGE_PRODUCT} 条；汇总数字为完整匹配集合`);
   }
 
   return {
     query: { ...query, from, to, page },
-    summary: { total, up: main.value.data.up, down: main.value.data.down },
+    summary: { total, up, down },
     summaryApprox: false,
     source: "mcp",
     rows,
@@ -141,7 +165,7 @@ async function getAccessLive(query: AccessQueryDTO): Promise<AccessResponseDTO> 
     maxPages,
     sample: sampleData,
     nodeOptions,
-    fetchedAt: Math.min(main.value.at, sample.status === "fulfilled" ? sample.value.at : main.value.at),
+    fetchedAt,
     stale,
     warnings,
   };

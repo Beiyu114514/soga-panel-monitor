@@ -2,7 +2,7 @@ import "server-only";
 import { callTool, SogaToolError, isSogaError } from "@/lib/mcp/client";
 import { ConfSchema, MetricsSchema, listSchema } from "@/lib/soga/types";
 import { RANGE_MS, type MetricPointDTO, type NodeDetailDTO, type RangeKey } from "@/lib/shared/dto";
-import { buildSogaNodeIndex, fetchPanelSnapshot } from "@/lib/server/panel-map";
+import { fetchIndexedPanelSnapshot } from "@/lib/server/panel-map";
 import { mapNode } from "@/lib/server/dto-map";
 import { getNodeAccessHour, toAccessHourDTO } from "@/lib/server/access";
 import { memo } from "@/lib/server/memo";
@@ -49,8 +49,7 @@ async function getNodeMetricsSeries(nodeId: number, range: RangeKey, fresh: bool
 
 export async function getNodeDetail(id: number, range: RangeKey, fresh = false): Promise<NodeDetailDTO> {
   const warnings: string[] = [];
-  const snapshot = await fetchPanelSnapshot({ fresh });
-  const idx = buildSogaNodeIndex(snapshot);
+  const { snapshot, index: idx } = await fetchIndexedPanelSnapshot({ fresh });
   const panelNode = snapshot.nodes.find((n) => n.id === id);
   if (!panelNode) throw new SogaToolError("not_found", `节点 #${id} 不存在`);
   const now = Date.now();

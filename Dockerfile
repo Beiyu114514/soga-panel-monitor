@@ -30,5 +30,5 @@ VOLUME ["/data"]
 USER app
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-  CMD node -e "fetch('http://127.0.0.1:3000/api/health?live=1').then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))"
+  CMD wget -S -O /dev/null -T 4 http://127.0.0.1:3000/api/health?live=1 2>&1 | awk '/HTTP\/[0-9.]+ [0-9]{3}/{for(i=1;i<=NF;i++)if($i~/^HTTP\//)c=$(i+1)+0}END{exit !(c>=200&&c<500)}'
 CMD ["node", "server.js"]

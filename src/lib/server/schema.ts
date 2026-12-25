@@ -50,6 +50,7 @@ CREATE TABLE IF NOT EXISTS samples (
 CREATE INDEX IF NOT EXISTS samples_bucket  ON samples (bucket_ts);
 CREATE INDEX IF NOT EXISTS samples_user    ON samples (user_id, bucket_ts);
 CREATE INDEX IF NOT EXISTS samples_host    ON samples (host, bucket_ts);
+CREATE INDEX IF NOT EXISTS samples_node    ON samples (node_id, bucket_ts);
 CREATE INDEX IF NOT EXISTS samples_tracker ON samples (tracker, bucket_ts, user_id, host);
 
 -- One row per collection attempt (aligned minute).

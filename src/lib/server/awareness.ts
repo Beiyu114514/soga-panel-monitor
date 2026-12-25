@@ -1,11 +1,12 @@
 import "server-only";
 import { AWARENESS_RANGE_MS, type AwarenessDTO, type AwarenessDomainDTO, type AwarenessRangeKey, type AwarenessUserDTO } from "@/lib/shared/dto";
-import { scoreRisk } from "@/lib/shared/risk";
+import { scoreRisk, scoreRiskValue } from "@/lib/shared/risk";
 import { BEHAVIOR_EVENT_WEIGHT, BEHAVIOR_THRESHOLDS, detectBehaviorEvents } from "@/lib/shared/risk-events";
 import type { AwarenessQuery } from "@/lib/shared/awareness-params";
 import { formatShortDateTime } from "@/lib/shared/format";
 import { openDb, ensureTrackerDomains } from "@/lib/server/db";
 import { collectorStatus } from "@/lib/server/collector";
+import { memo } from "@/lib/server/memo";
 
 type SqlParam = string | number | null;
 
@@ -92,8 +93,11 @@ export function getAwareness(query: AwarenessQuery, now = Date.now()): Awareness
     }).c,
   );
   const spanRow = db
-    .prepare("SELECT MIN(bucket_ts) AS a, MAX(bucket_ts) AS b FROM samples WHERE bucket_ts >= ? AND bucket_ts < ?")
-    .get(from, to) as { a: number | null; b: number | null };
+    .prepare(
+      `SELECT (SELECT MIN(bucket_ts) FROM samples WHERE bucket_ts >= ? AND bucket_ts < ?) AS a,
+              (SELECT MAX(bucket_ts) FROM samples WHERE bucket_ts >= ? AND bucket_ts < ?) AS b`,
+    )
+    .get(from, to, from, to) as { a: number | null; b: number | null };
   const exactRow = db
     .prepare(
       "SELECT COUNT(*) AS minutes, COALESCE(SUM(total),0) AS total, COALESCE(SUM(up),0) AS up, COALESCE(SUM(down),0) AS down FROM totals WHERE bucket_ts >= ? AND bucket_ts < ?",
@@ -507,7 +511,7 @@ export function getAwareness(query: AwarenessQuery, now = Date.now()): Awareness
         distinctIps: isTrailing ? Math.max(ips, trailingScan.ips) : ips,
         scanConnections: isTrailing ? Math.max(conns, trailingScan.conns) : conns,
       });
-      const s = scoreRisk({
+      const s = scoreRiskValue({
         connections: conns,
         trackerConnections: tracker,
         trackerDomains: td,
@@ -517,7 +521,7 @@ export function getAwareness(query: AwarenessQuery, now = Date.now()): Awareness
         highRiskDomains: highRiskTd,
         behaviorEvents: winEvents.map((e) => e.category),
         categories: { malware, phishing, fraud, scam, gambling },
-      }).score;
+      });
       if (s > best) best = s;
     }
     return best;
@@ -617,4 +621,19 @@ export function getAwareness(query: AwarenessQuery, now = Date.now()): Awareness
     trackerList: { count: collector.trackerDomains },
     warnings,
   };
+}
+
+const AWARENESS_TTL_MS = 30_000;
+
+/**
+ * Cached entry point for `/api/awareness`. Invalidated automatically whenever
+ * the collector commits or purges samples (`awareness:` memo prefix).
+ */
+export async function getAwarenessCached(
+  query: AwarenessQuery,
+  opts: { fresh?: boolean } = {},
+): Promise<AwarenessDTO> {
+  const key = `awareness:${query.range}|${query.search}|${query.minScore}|${query.limit}`;
+  const res = await memo(key, AWARENESS_TTL_MS, async () => getAwareness(query), { fresh: opts.fresh });
+  return res.data;
 }

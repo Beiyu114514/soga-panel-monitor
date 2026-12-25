@@ -19,15 +19,15 @@ import type {
 } from "@/lib/shared/dto";
 import { CURATED_TRACKER_CATEGORIES } from "@/lib/server/tracker-categories";
 import {
-  ensureTrackerDomains,
   getMeta,
-  invalidateTrackerDomainsCache,
   openDb,
+  replaceTrackerDomains,
   seedTrackerFileIfMissing,
   setMeta,
   storeEnabled,
   trackerFilePath,
 } from "@/lib/server/db";
+import { invalidateMemoPrefix } from "@/lib/server/memo";
 import { isDemoMode } from "@/lib/server/demo";
 
 export type DomainSyncErrorCode = "invalid_argument" | "busy" | "store_disabled" | "sync_error";
@@ -183,13 +183,31 @@ function readMembers(): Map<string, { source: string; category: string }> {
   return out;
 }
 
-function replaceMembers(members: Map<string, { source: string; category: string }>) {
+function replaceMembers(
+  members: Map<string, { source: string; category: string }>,
+  previous: Map<string, { source: string; category: string }>,
+) {
   const conn = openDb();
-  const ins = conn.prepare("INSERT INTO domain_sync_members (domain, source, category) VALUES (?, ?, ?)");
+  const toDelete: string[] = [];
+  for (const domain of previous.keys()) {
+    if (!members.has(domain)) toDelete.push(domain);
+  }
+  const toUpsert: [string, string, string][] = [];
+  for (const [domain, member] of members) {
+    const prev = previous.get(domain);
+    if (!prev || prev.source !== member.source || prev.category !== member.category) {
+      toUpsert.push([domain, member.source, member.category]);
+    }
+  }
+  if (toDelete.length === 0 && toUpsert.length === 0) return;
+  const del = conn.prepare("DELETE FROM domain_sync_members WHERE domain = ?");
+  const ins = conn.prepare(
+    "INSERT INTO domain_sync_members (domain, source, category) VALUES (?, ?, ?) ON CONFLICT(domain) DO UPDATE SET source = excluded.source, category = excluded.category",
+  );
   conn.exec("BEGIN IMMEDIATE");
   try {
-    conn.exec("DELETE FROM domain_sync_members");
-    for (const [domain, member] of members) ins.run(domain, member.source, member.category);
+    for (const domain of toDelete) del.run(domain);
+    for (const [domain, source, category] of toUpsert) ins.run(domain, source, category);
     conn.exec("COMMIT");
   } catch (err) {
     conn.exec("ROLLBACK");
@@ -540,6 +558,11 @@ async function performSync(trigger: "manual" | "schedule"): Promise<DomainSyncRe
   }
 
   // 5. Compose and write the merged, deduplicated file.
+  const existingSize = existing.size;
+  existing.clear();
+  previousBySource.clear();
+  legacy.clear();
+
   const finalMap = new Map<string, string | null>();
   for (const [domain, member] of managed) finalMap.set(domain, member.category);
   for (const entry of baseEntries) if (!finalMap.has(entry.domain)) finalMap.set(entry.domain, entry.category);
@@ -572,7 +595,7 @@ async function performSync(trigger: "manual" | "schedule"): Promise<DomainSyncRe
       startedAt,
       finishedAt,
       durationMs: finishedAt - startedAt,
-      totalEntries: existing.size,
+      totalEntries: existingSize,
       managedEntries: existingManagedCount,
       baseEntries: baseEntries.length,
       categoryCounts: {},
@@ -592,13 +615,14 @@ async function performSync(trigger: "manual" | "schedule"): Promise<DomainSyncRe
     return result;
   }
 
-  // 6. Persist membership, reload SQLite, update state.
+  // 6. Persist membership delta, sync tracker_domains directly from finalMap (no re-read/re-parse).
   let reloadError: string | null = null;
   try {
-    replaceMembers(managed);
-    invalidateTrackerDomainsCache();
-    const loaded = ensureTrackerDomains();
+    replaceMembers(managed, previousMembers);
+    previousMembers.clear();
+    const loaded = replaceTrackerDomains(finalMap, file);
     if (loaded.error) reloadError = loaded.error;
+    invalidateMemoPrefix("awareness:");
   } catch (err) {
     reloadError = errorText(err);
   }

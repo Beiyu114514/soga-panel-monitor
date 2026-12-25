@@ -4,7 +4,7 @@ import { READ_ONLY_TOOLS } from "@/lib/soga/types";
 import type { HealthDTO } from "@/lib/shared/dto";
 import { TZ, tzLabel } from "@/lib/shared/format";
 import { isAuthEnabled } from "@/lib/server/auth";
-import { fetchPanelSnapshot } from "@/lib/server/panel-map";
+import { fetchIndexedPanelSnapshot } from "@/lib/server/panel-map";
 import { isSogaError } from "@/lib/mcp/client";
 import { isDemoMode } from "@/lib/server/demo";
 
@@ -37,7 +37,7 @@ export async function getHealth(): Promise<HealthDTO> {
     return { ...base, error: "未配置 MCP 服务器地址或认证密钥（设置 → 数据源）" };
   }
   try {
-    const snapshot = await fetchPanelSnapshot();
+    const { snapshot } = await fetchIndexedPanelSnapshot();
     let instanceCount = 0;
     for (const list of snapshot.instancesByNode.values()) instanceCount += list.length;
     return {

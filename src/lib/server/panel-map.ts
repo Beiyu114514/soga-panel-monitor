@@ -1,5 +1,6 @@
 import "server-only";
 import { callTool } from "@/lib/mcp/client";
+import { memo } from "@/lib/server/memo";
 import { parseSogaNodeIds } from "@/lib/shared/soga-config";
 import {
   InstanceSchema,
@@ -108,4 +109,44 @@ export function buildSogaNodeIndex(snapshot: Pick<PanelSnapshot, "nodes" | "inst
     byPanelNode.set(node.id, [...new Set(all)].sort((a, b) => a - b));
   }
   return { bySogaId, byPanelNode };
+}
+
+export type IndexedPanelSnapshot = {
+  snapshot: PanelSnapshot;
+  index: SogaNodeIndex;
+  nodeNames: Record<string, string>;
+  nodeOptions: { nodeId: number; name: string; sogaNodeIds: number[] }[];
+};
+
+/**
+ * Memoized snapshot + pre-parsed soga node index so multiple endpoints
+ * (`/api/overview`, `/api/nodes`, `/api/access`, `/api/awareness`, `/api/nodes/[id]`)
+ * share one parsed index per 30s window instead of re-parsing configs per request.
+ */
+export async function fetchIndexedPanelSnapshot(opts: { fresh?: boolean } = {}): Promise<IndexedPanelSnapshot> {
+  const res = await memo(
+    "panel-snapshot:indexed",
+    STATUS_TTL,
+    async () => {
+      const snapshot = await fetchPanelSnapshot({ fresh: opts.fresh });
+      const index = buildSogaNodeIndex(snapshot);
+      const nodeNames: Record<string, string> = {};
+      for (const [sogaId, binding] of index.bySogaId) {
+        nodeNames[String(sogaId)] = binding.nodeName;
+      }
+      const nodeOptions = snapshot.nodes.map((n) => ({
+        nodeId: n.id,
+        name: n.name,
+        sogaNodeIds: index.byPanelNode.get(n.id) ?? [],
+      }));
+      return { snapshot, index, nodeNames, nodeOptions };
+    },
+    { fresh: opts.fresh },
+  );
+  return res.data;
+}
+
+export async function getSogaNodeNames(opts: { fresh?: boolean } = {}): Promise<Record<string, string>> {
+  const { nodeNames } = await fetchIndexedPanelSnapshot(opts);
+  return nodeNames;
 }

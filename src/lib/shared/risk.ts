@@ -116,6 +116,60 @@ function safe(n: number): number {
   return Number.isFinite(n) && n > 0 ? n : 0;
 }
 
+/** Fast numeric-only score for hot sliding-window loops (matches scoreRisk().score exactly). */
+export function scoreRiskValue(input: RiskInput): number {
+  const conns = safe(input.connections);
+  const trackerConns = safe(input.trackerConnections);
+  const trackerDomains = safe(input.trackerDomains);
+  const hosts = safe(input.distinctHosts);
+  const up = safe(input.up);
+  const down = safe(input.down);
+
+  let highRiskCategoryConns = 0;
+  if (input.categories) {
+    for (const category of HIGH_RISK_TRACKER_CATEGORIES) {
+      highRiskCategoryConns += safe(input.categories[category] ?? 0);
+    }
+  }
+  const baselineConns = Math.max(0, trackerConns - highRiskCategoryConns);
+  const highRiskShare = conns > 0 ? Math.min(1, highRiskCategoryConns / conns) : 0;
+  const highRiskDomains = Math.min(
+    trackerDomains,
+    safe(input.highRiskDomains ?? (highRiskCategoryConns > 0 ? trackerDomains : 0)),
+  );
+  const baselineDomains = Math.max(0, trackerDomains - highRiskDomains);
+  const behaviorEvents = input.behaviorEvents?.length ? [...new Set(input.behaviorEvents)] : [];
+  const behaviorScore = behaviorEvents.length ? behaviorEventScore(behaviorEvents) : 0;
+
+  const categoryScore = highRiskCategoryConns > 0 ? 5 : 0;
+  const hasSignal = trackerConns > 0 || categoryScore > 0 || behaviorEvents.length > 0;
+
+  const highRiskVolume =
+    highRiskCategoryConns > 0 ? Math.min(35, 8 + 12 * Math.log10(1 + highRiskCategoryConns)) : 0;
+  const highRiskDiversity = Math.min(20, highRiskDomains * 5);
+  const highRiskShareScore = Math.round(highRiskShare * 20);
+  const baselineVolume =
+    baselineConns > 0 ? Math.min(7, 2 + 3 * Math.log10(1 + baselineConns)) : 0;
+  const baselineDiversity = Math.min(3, baselineDomains);
+  const connectionVolume = hasSignal ? Math.min(5, Math.log10(1 + conns) * 1.25) : 0;
+  const hostDiversity = hasSignal ? Math.min(3, hosts / 10) : 0;
+  const upload = hasSignal && up > 1_048_576 && down > 0 && up > down ? 2 : 0;
+
+  const rawTotal =
+    Math.round(highRiskVolume) +
+    Math.round(highRiskDiversity) +
+    highRiskShareScore +
+    categoryScore +
+    Math.round(baselineVolume) +
+    baselineDiversity +
+    Math.round(connectionVolume * 10) / 10 +
+    Math.round(hostDiversity * 10) / 10 +
+    upload +
+    behaviorScore;
+
+  return Math.max(0, Math.min(100, Math.round(rawTotal)));
+}
+
 export function scoreRisk(input: RiskInput): RiskResult {
   const conns = safe(input.connections);
   const trackerConns = safe(input.trackerConnections);
