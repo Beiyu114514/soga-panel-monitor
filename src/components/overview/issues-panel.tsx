@@ -33,6 +33,7 @@ export function IssuesPanel({
 }) {
   const critical = issues.filter((i) => i.severity === "critical").length;
   const warning = issues.filter((i) => i.severity === "warning").length;
+  const info = issues.filter((i) => i.severity === "info").length;
   const shown = issues.slice(0, limit);
 
   return (
@@ -49,7 +50,7 @@ export function IssuesPanel({
         <CardDescription className="text-xs">
           {issues.length === 0
             ? (emptyHint ?? "所有节点均在阈值内")
-            : `${critical} 项严重 · ${warning} 项警告 · 按严重程度排序`}
+            : `${critical} 项严重 · ${warning} 项警告${info > 0 ? ` · ${info} 项提示` : ""} · 按严重程度排序`}
         </CardDescription>
         {issues.length > limit && (
           <CardAction>

@@ -119,28 +119,35 @@ export function OverviewView() {
       )}
       <WarningsAlert warnings={data.warnings} className="mb-4" />
 
-      {critical.length > 0 && (
-        <Link
-          href="/nodes?filter=attention"
-          prefetch={false}
-          className="mb-4 flex items-start gap-3 rounded-xl border border-critical/25 bg-critical/6 px-4 py-3 transition-colors hover:bg-critical/10"
-        >
-          <TriangleAlert className="mt-0.5 size-4 shrink-0 text-critical" aria-hidden />
-          <div className="min-w-0 flex-1">
-            <p className="text-[13px] font-medium">
-              {offline.length > 0 ? `${offline.length} 个节点离线` : `${critical.length} 项严重问题`}
-              {offline.length > 0 && warning.length > 0 ? `，另有 ${warning.length} 项警告` : ""}
-            </p>
-            <p className="mt-0.5 truncate text-xs text-muted-foreground">
-              {critical
-                .slice(0, 3)
-                .map((i) => `${i.title}（${i.detail}）`)
-                .join("；")}
-            </p>
-          </div>
-          <ArrowRight className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
-        </Link>
-      )}
+      {critical.length > 0 && (() => {
+        const otherCritical = Math.max(0, critical.length - offline.length);
+        return (
+          <Link
+            href="/nodes?filter=attention"
+            prefetch={false}
+            className="mb-4 flex items-start gap-3 rounded-xl border border-critical/25 bg-critical/6 px-4 py-3 transition-colors hover:bg-critical/10"
+          >
+            <TriangleAlert className="mt-0.5 size-4 shrink-0 text-critical" aria-hidden />
+            <div className="min-w-0 flex-1">
+              <p className="text-[13px] font-medium">
+                {offline.length > 0
+                  ? otherCritical > 0
+                    ? `${offline.length} 个节点离线、${otherCritical} 项其他严重问题`
+                    : `${offline.length} 个节点离线`
+                  : `${critical.length} 项严重问题`}
+                {warning.length > 0 ? `，另有 ${warning.length} 项警告` : ""}
+              </p>
+              <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                {critical
+                  .slice(0, 3)
+                  .map((i) => `${i.title}（${i.detail}）`)
+                  .join("；")}
+              </p>
+            </div>
+            <ArrowRight className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
+          </Link>
+        );
+      })()}
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <StatTile

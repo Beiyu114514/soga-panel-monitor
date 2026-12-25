@@ -140,7 +140,7 @@ function SortHeader({
 
 function DetailRow({ label, children, mono }: { label: string; children: React.ReactNode; mono?: boolean }) {
   return (
-    <div className="grid grid-cols-[92px_1fr] items-baseline gap-3 border-b border-border/60 py-2 last:border-0">
+    <div className="grid grid-cols-[84px_minmax(0,1fr)] items-baseline gap-3 border-b border-border/60 py-2 last:border-0">
       <dt className="text-xs text-muted-foreground">{label}</dt>
       <dd className={cn("min-w-0 break-all text-xs", mono && "font-mono")}>{children}</dd>
     </div>
@@ -242,7 +242,7 @@ export function AccessView() {
             <WarningsAlert warnings={data.warnings} />
 
             <Card className="gap-0 overflow-hidden py-0">
-              <div className="grid grid-cols-2 divide-x divide-border/70 md:grid-cols-4">
+              <div className="grid grid-cols-2 md:grid-cols-4 [&>*]:border-border/70 [&>*:nth-child(odd)]:border-r [&>*:nth-child(-n+2)]:border-b md:[&>*]:border-b-0 md:[&>*]:border-r md:[&>*:last-child]:border-r-0">
                 <div className="px-4 py-3.5">
                   <p className="text-xs text-muted-foreground">
                     {data.source === "sqlite" ? (data.summaryApprox ? "采样连接数" : "总连接数（精确）") : "匹配连接数"}
@@ -561,20 +561,20 @@ export function AccessView() {
       </div>
 
       <Sheet open={selected != null} onOpenChange={(open) => !open && setSelected(null)}>
-        <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-md">
+        <SheetContent side="right" className="w-full max-w-full overflow-x-hidden overflow-y-auto sm:max-w-md">
           {selected && (
             <>
-              <SheetHeader className="border-b border-border/70 pb-4">
-                <SheetTitle className="flex items-center gap-2 text-base">
-                  <Globe className="size-4 text-muted-foreground" />
+              <SheetHeader className="border-b border-border/70 pr-12 pb-4">
+                <SheetTitle className="flex min-w-0 items-center gap-2 text-base">
+                  <Globe className="size-4 shrink-0 text-muted-foreground" />
                   <span className="truncate">{selected.host || "未知主机"}</span>
                 </SheetTitle>
-                <SheetDescription className="text-xs">
+                <SheetDescription className="text-xs leading-relaxed break-words">
                   {formatDateTime(selected.start_time)} 开始 · {formatDuration(selected.durationMs)} ·{" "}
                   {selected.network.toUpperCase()}
                 </SheetDescription>
               </SheetHeader>
-              <div className="px-4 pb-6">
+              <div className="min-w-0 px-4 pb-6">
                 <dl>
                   <DetailRow label="节点">
                     {selected.nodeName ? (

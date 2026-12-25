@@ -12,6 +12,7 @@ import {
   CommandItem,
   CommandList,
   CommandSeparator,
+  CommandShortcut,
 } from "@/components/ui/command";
 import { Button } from "@/components/ui/button";
 import { NAV_ICONS } from "@/components/shell/icons";
@@ -87,6 +88,7 @@ export function CommandMenu({ trigger }: { trigger?: React.ReactNode }) {
         onOpenChange={setOpen}
         title="命令面板"
         description="跳转页面、打开节点或搜索访问日志"
+        showCloseButton
         className="sm:max-w-xl"
       >
         <Command>
@@ -106,11 +108,13 @@ export function CommandMenu({ trigger }: { trigger?: React.ReactNode }) {
                     <Server className="size-4 text-muted-foreground" />
                     <span className="truncate">{n.name}</span>
                     <span className="text-xs text-muted-foreground">#{n.id}</span>
-                    <span
-                      className={`ml-auto size-1.5 rounded-full ${n.online ? "bg-good" : "bg-critical"}`}
-                      aria-hidden
-                    />
-                    <span className="sr-only">{n.online ? "在线" : "离线"}</span>
+                    <CommandShortcut className="flex items-center tracking-normal">
+                      <span
+                        className={`size-1.5 rounded-full ${n.online ? "bg-good" : "bg-critical"}`}
+                        aria-hidden
+                      />
+                      <span className="sr-only">{n.online ? "在线" : "离线"}</span>
+                    </CommandShortcut>
                   </CommandItem>
                 ))}
               </CommandGroup>
@@ -122,20 +126,26 @@ export function CommandMenu({ trigger }: { trigger?: React.ReactNode }) {
                   <CommandItem value={`ip ${q}`} onSelect={() => go(`/access?range=1h&ip=${encodeURIComponent(q)}`)}>
                     <Globe className="size-4 text-muted-foreground" />
                     客户端 IP 前缀 <span className="font-mono text-xs">{q}</span>
-                    <ArrowUpRight className="ml-auto size-3.5 opacity-50" />
+                    <CommandShortcut className="flex items-center">
+                      <ArrowUpRight className="size-3.5 opacity-60" />
+                    </CommandShortcut>
                   </CommandItem>
                 ) : (
                   <CommandItem value={`host ${q}`} onSelect={() => go(`/access?range=1h&host=${encodeURIComponent(q)}&mode=contains`)}>
                     <Globe className="size-4 text-muted-foreground" />
                     主机包含 <span className="font-mono text-xs">{q}</span>
-                    <ArrowUpRight className="ml-auto size-3.5 opacity-50" />
+                    <CommandShortcut className="flex items-center">
+                      <ArrowUpRight className="size-3.5 opacity-60" />
+                    </CommandShortcut>
                   </CommandItem>
                 )}
                 {/^\d+$/.test(q) && (
                   <CommandItem value={`user ${q}`} onSelect={() => go(`/access?range=1h&user=${encodeURIComponent(q)}`)}>
                     <UserRound className="size-4 text-muted-foreground" />
                     用户 ID <span className="font-mono text-xs">{q}</span>
-                    <ArrowUpRight className="ml-auto size-3.5 opacity-50" />
+                    <CommandShortcut className="flex items-center">
+                      <ArrowUpRight className="size-3.5 opacity-60" />
+                    </CommandShortcut>
                   </CommandItem>
                 )}
               </CommandGroup>
@@ -149,7 +159,7 @@ export function CommandMenu({ trigger }: { trigger?: React.ReactNode }) {
                   <CommandItem key={item.href} value={`page ${item.label}`} onSelect={() => go(item.href)} className="gap-2">
                     <Icon className="size-4 text-muted-foreground" />
                     <span>{item.label}</span>
-                    <span className="ml-auto text-xs text-muted-foreground">{item.description}</span>
+                    <CommandShortcut className="truncate tracking-normal">{item.description}</CommandShortcut>
                   </CommandItem>
                 );
               })}

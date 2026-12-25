@@ -10,7 +10,7 @@ import {
   ChartTooltipContent,
   type ChartConfig,
 } from "@/components/ui/chart";
-import { formatAxisTime, formatBytes, formatCount, formatDateTime } from "@/lib/shared/format";
+import { formatAxisTime, formatBytes, formatCount, formatDateTime, formatRate } from "@/lib/shared/format";
 import type { TrendBucket } from "@/lib/shared/dto";
 import { useMounted } from "@/components/shared/use-mounted";
 
@@ -79,9 +79,9 @@ export function TrafficChart({
         <YAxis
           tickLine={false}
           axisLine={false}
-          width={76}
+          width={96}
           tickMargin={6}
-          tickFormatter={(v: number) => formatBytes(v)}
+          tickFormatter={(v: number) => formatRate(v)}
         />
         <ChartTooltip
           cursor={{ stroke: "var(--axis-line)", strokeWidth: 1 }}

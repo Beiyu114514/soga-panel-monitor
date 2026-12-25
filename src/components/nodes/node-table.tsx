@@ -45,7 +45,9 @@ export function NodesTable({
             <TableHead className={compact ? "hidden w-[112px] text-xs font-medium text-muted-foreground sm:table-cell" : "w-[112px] text-xs font-medium text-muted-foreground"}>CPU</TableHead>
             <TableHead className={compact ? "hidden w-[112px] text-xs font-medium text-muted-foreground sm:table-cell" : "w-[112px] text-xs font-medium text-muted-foreground"}>内存</TableHead>
             {!compact && <TableHead className="w-[112px] text-xs font-medium text-muted-foreground">磁盘</TableHead>}
-            <TableHead className="text-right text-xs font-medium text-muted-foreground">下行 / 上行</TableHead>
+            <TableHead className={cn("text-right text-xs font-medium text-muted-foreground", compact && "pr-4")}>
+              下行 / 上行
+            </TableHead>
             {!compact && <TableHead className="text-right text-xs font-medium text-muted-foreground">连接</TableHead>}
             {!compact && <TableHead className="pr-4 text-right text-xs font-medium text-muted-foreground">最后上报</TableHead>}
           </TableRow>
@@ -135,12 +137,18 @@ export function NodesTable({
                     <Meter pct={diskPct} thresholds={thresholds} kind="disk" label={`${n.name} 磁盘`} width="w-14" />
                   </TableCell>
                 )}
-                <TableCell className="text-right text-xs whitespace-nowrap tnum">
+                <TableCell className={cn("text-right text-xs whitespace-nowrap tnum", compact && "pr-4")}>
                   {n.online ? (
-                    <>
+                    <span
+                      className={cn(
+                        compact && "inline-flex flex-col items-end leading-tight sm:flex-row sm:items-baseline sm:gap-1.5",
+                      )}
+                    >
                       <span className="text-foreground">{formatRate(n.downBps)}</span>
-                      <span className="ml-1.5 text-muted-foreground">{formatRate(n.upBps)}</span>
-                    </>
+                      <span className={cn("text-muted-foreground", compact ? "text-[11px] sm:text-xs" : "ml-1.5")}>
+                        {formatRate(n.upBps)}
+                      </span>
+                    </span>
                   ) : (
                     <span className="text-muted-foreground">—</span>
                   )}

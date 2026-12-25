@@ -29,6 +29,7 @@ import {
   formatDateTime,
   formatInt,
   formatPercent,
+  formatRate,
   percentOf,
 } from "@/lib/shared/format";
 import type { MetricPointDTO, RangeKey } from "@/lib/shared/dto";
@@ -115,7 +116,7 @@ function MetricChart({
       <YAxis
         tickLine={false}
         axisLine={false}
-        width={72}
+        width={92}
         tickMargin={6}
         domain={yDomain}
         tickFormatter={(v: number) => yTickFormat(v)}
@@ -313,7 +314,7 @@ export function NodeMetricCharts({
           { key: "up", label: "上行", color: "var(--series-2)", format: (v) => `${formatBytes(v)}/s` },
         ]}
         chartType="area"
-        yTickFormat={(v) => formatBytes(v)}
+        yTickFormat={(v) => formatRate(v)}
         xSpanMs={span}
         sampleRows={rowsFor((p: { ts: number; down: number; up: number }) => ({ down: p.down, up: p.up }), netData)}
       />

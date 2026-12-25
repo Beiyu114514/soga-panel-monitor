@@ -43,21 +43,21 @@ export function InventoryView() {
       <WarningsAlert warnings={data.warnings ?? []} className="mb-4" />
 
       <Tabs defaultValue="confs" className="gap-4">
-        <div className="overflow-x-auto pb-1">
-          <TabsList>
-            <TabsTrigger value="confs">
+        <div>
+          <TabsList className="flex h-auto w-full flex-wrap justify-start gap-0.5 sm:inline-flex sm:w-fit sm:flex-nowrap [&_[data-slot=tabs-trigger]]:flex-none sm:[&_[data-slot=tabs-trigger]]:flex-1">
+            <TabsTrigger value="confs" className="px-2.5 text-xs sm:text-sm">
               配置 <TabCount n={data.confs.length} />
             </TabsTrigger>
-            <TabsTrigger value="certs">
+            <TabsTrigger value="certs" className="px-2.5 text-xs sm:text-sm">
               证书 <TabCount n={data.certs.length} />
             </TabsTrigger>
-            <TabsTrigger value="versions">
+            <TabsTrigger value="versions" className="px-2.5 text-xs sm:text-sm">
               版本 <TabCount n={data.versions.length} />
             </TabsTrigger>
-            <TabsTrigger value="stacks">
+            <TabsTrigger value="stacks" className="px-2.5 text-xs sm:text-sm">
               Docker 服务 <TabCount n={data.stacks.length} />
             </TabsTrigger>
-            <TabsTrigger value="groups">
+            <TabsTrigger value="groups" className="px-2.5 text-xs sm:text-sm">
               节点分组 <TabCount n={data.groups.length} />
             </TabsTrigger>
           </TabsList>

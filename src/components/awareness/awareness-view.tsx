@@ -307,8 +307,9 @@ export function AwarenessView() {
                             >
                               {u.rank}
                             </span>
-                            <span className="text-xs text-muted-foreground md:hidden">
-                              {u.userIps[0] ?? "无 IP"} · {formatCount(u.connections)} 次采样
+                            <span className="text-xs text-muted-foreground md:hidden tnum">
+                              核查评分 <span className="font-medium text-foreground">{u.score} / 100</span> ·{" "}
+                              {u.trackerDomains} 个追踪域名
                             </span>
                           </span>
 
@@ -514,124 +515,136 @@ export function AwarenessView() {
       </div>
 
       <Sheet open={selected != null} onOpenChange={(open) => !open && setSelectedId(null)}>
-        <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-lg">
+        <SheetContent side="right" className="w-full max-w-full overflow-x-hidden overflow-y-auto sm:max-w-lg">
           {selected && (
             <>
-              <SheetHeader className="border-b border-border/70 pb-4">
+              <SheetHeader className="border-b border-border/70 pr-12 pb-4">
                 <SheetTitle className="flex flex-wrap items-center gap-2 text-base">
                   用户 <span className="font-mono tnum">{selected.userId}</span>
                   <RiskLevelBadge level={selected.level} />
                   {selected.priority && <StatusBadge tone="critical" label="优先核查" icon="alert" size="sm" />}
                 </SheetTitle>
-                <SheetDescription className="text-xs">
+                <SheetDescription className="text-xs leading-relaxed break-words">
                   核查评分 {selected.score} / 100 · 10 分钟最高分 {selected.peakScore10m}（近 1 小时滚动窗口）· 采样{" "}
                   {formatCount(selected.connections)} 条连接 · 10 分钟命中 {selected.trackerDomains10m} 个追踪域名 /{" "}
                   {formatCount(selected.trackerConnections10m)} 次
                 </SheetDescription>
               </SheetHeader>
-              <div className="grid gap-5 px-4 pb-8">
-                <section>
-                  <h3 className="mb-2 text-xs font-medium text-muted-foreground">评分构成</h3>
-                  <ul className="grid gap-1.5">
+              <div className="grid min-w-0 gap-5 px-4 pb-8">
+                <section className="min-w-0">
+                  <h3 className="mb-2.5 text-xs font-medium text-muted-foreground">评分构成</h3>
+                  <ul className="grid min-w-0 gap-2.5">
                     {selected.breakdown.map((b) => (
-                      <li key={b.key} className="grid grid-cols-[1fr_auto] items-baseline gap-x-3 gap-y-1 text-xs">
-                        <span className="flex items-baseline justify-between gap-2">
-                          <span>{b.label}</span>
-                          <span className="text-[11px] text-muted-foreground">
+                      <li key={b.key} className="grid min-w-0 gap-1 text-xs">
+                        <div className="flex items-baseline justify-between gap-2">
+                          <span className="min-w-0 font-medium text-foreground">{b.label}</span>
+                          <span className="shrink-0 font-mono text-[11px] text-muted-foreground tnum">
                             {b.score} / {b.max}
                           </span>
-                        </span>
-                        <span className="text-[11px] text-muted-foreground">{b.detail}</span>
-                        <div className="col-span-2 h-1 overflow-hidden rounded-full bg-muted">
+                        </div>
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
                           <div
                             className={cn("h-full rounded-full", b.score > 0 ? "bg-series-1" : "bg-transparent")}
                             style={{ width: `${Math.min(100, (b.score / b.max) * 100)}%` }}
                           />
                         </div>
+                        <p className="text-[11px] leading-snug text-muted-foreground break-words">{b.detail}</p>
                       </li>
                     ))}
                   </ul>
                 </section>
 
-                <section>
+                <section className="min-w-0">
                   <h3 className="mb-2 text-xs font-medium text-muted-foreground">判断原因</h3>
-                  <ul className="grid gap-1.5">
+                  <ul className="grid min-w-0 gap-1.5">
                     {selected.reasons.map((r) => (
                       <li
                         key={r.code}
                         className={cn(
-                          "rounded-lg border px-2.5 py-2 text-xs leading-relaxed",
+                          "min-w-0 rounded-lg border px-2.5 py-2 text-xs leading-relaxed break-words",
                           r.tone === "bad" ? "border-critical/25 bg-critical/6" : "border-border/70 bg-muted/30",
                         )}
                       >
                         <span className="font-medium">{r.label}</span>
-                        <span className="ml-1.5 text-[11px] text-muted-foreground">+{r.weight}</span>
-                        <p className="mt-0.5 text-[11px] text-muted-foreground">{r.detail}</p>
+                        <span className="ml-1.5 text-[11px] text-muted-foreground tnum">+{r.weight}</span>
+                        <p className="mt-0.5 text-[11px] text-muted-foreground break-words">{r.detail}</p>
                       </li>
                     ))}
                   </ul>
                 </section>
 
-                <section>
+                <section className="min-w-0">
                   <h3 className="mb-2 text-xs font-medium text-muted-foreground">代表追踪域名</h3>
-                  <ul className="divide-y divide-border/60 rounded-lg border border-border/70">
+                  <ul className="min-w-0 divide-y divide-border/60 overflow-hidden rounded-lg border border-border/70">
                     {selected.topDomains.map((d) => (
-                      <li key={d.host}>
+                      <li key={d.host} className="min-w-0">
                         <Link
                           href={`/access?range=3d&host=${encodeURIComponent(d.host)}&mode=suffix`}
                           onClick={() => setSelectedId(null)}
                           prefetch={false}
-                          className="flex items-center gap-2 px-2.5 py-1.5 text-xs hover:bg-muted/50"
+                          className="flex w-full min-w-0 items-center gap-2 px-2.5 py-2 text-xs hover:bg-muted/50"
                         >
                           <Badge variant="outline" className="h-4 shrink-0 px-1 text-[10px] font-medium">
                             {categoryLabel(d.category)}
                           </Badge>
                           <span className="min-w-0 flex-1 truncate font-mono text-[11px]">{d.host}</span>
-                          <span className="shrink-0 text-[11px] text-muted-foreground tnum">{formatCount(d.connections)} 次</span>
+                          <span className="shrink-0 whitespace-nowrap text-[11px] text-muted-foreground tnum">
+                            {formatCount(d.connections)} 次
+                          </span>
                         </Link>
                       </li>
                     ))}
                   </ul>
                 </section>
 
-                <section className="grid gap-2 rounded-lg border border-border/70 px-3 py-2.5 text-xs">
-                  <p className="flex items-center gap-1.5">
-                    <Link2 className="size-3.5 text-muted-foreground" />
-                    <span className="text-muted-foreground">客户端 IP</span>
-                    <span className="ml-auto font-mono text-[11px]">{selected.userIps.join(", ") || "—"}</span>
-                  </p>
-                  <p className="flex items-center gap-1.5">
-                    <Users className="size-3.5 text-muted-foreground" />
-                    <span className="text-muted-foreground">入站节点</span>
-                    <span className="ml-auto text-[11px]">
+                <section className="grid min-w-0 gap-2.5 rounded-lg border border-border/70 px-3 py-2.5 text-xs">
+                  <div className="flex min-w-0 items-start justify-between gap-3">
+                    <span className="flex shrink-0 items-center gap-1.5 text-muted-foreground">
+                      <Link2 className="size-3.5" aria-hidden />
+                      客户端 IP
+                    </span>
+                    <span className="min-w-0 text-right font-mono text-[11px] break-all">
+                      {selected.userIps.join(", ") || "—"}
+                    </span>
+                  </div>
+                  <div className="flex min-w-0 items-start justify-between gap-3">
+                    <span className="flex shrink-0 items-center gap-1.5 text-muted-foreground">
+                      <Users className="size-3.5" aria-hidden />
+                      入站节点
+                    </span>
+                    <span className="min-w-0 text-right text-[11px] break-words">
                       {selected.nodeIds.length > 0
                         ? selected.nodeIds.map((id) => nodeName(id) ?? `soga#${id}`).join(" / ")
                         : "—"}
                     </span>
-                  </p>
-                  <p className="flex items-center gap-1.5">
-                    <Globe className="size-3.5 text-muted-foreground" />
-                    <span className="text-muted-foreground">流量</span>
-                    <span className="ml-auto text-[11px] tnum">
+                  </div>
+                  <div className="flex min-w-0 items-start justify-between gap-3">
+                    <span className="flex shrink-0 items-center gap-1.5 text-muted-foreground">
+                      <Globe className="size-3.5" aria-hidden />
+                      流量
+                    </span>
+                    <span className="min-w-0 text-right text-[11px] tnum break-words">
                       下行 {formatBytes(selected.down)} · 上行 {formatBytes(selected.up)}
                     </span>
-                  </p>
-                  <p className="flex items-start gap-1.5">
-                    <ShieldAlert className="mt-0.5 size-3.5 text-muted-foreground" />
-                    <span className="text-muted-foreground">类别分布</span>
-                    <span className="ml-auto text-right text-[11px]">
+                  </div>
+                  <div className="flex min-w-0 items-start justify-between gap-3">
+                    <span className="flex shrink-0 items-center gap-1.5 text-muted-foreground">
+                      <ShieldAlert className="size-3.5" aria-hidden />
+                      类别分布
+                    </span>
+                    <span className="min-w-0 text-right text-[11px] break-words">
                       {selected.categories.map((c) => `${categoryLabel(c.category)} ${c.connections}`).join(" · ") || "—"}
                     </span>
-                  </p>
+                  </div>
                 </section>
 
-                <div className="flex flex-wrap gap-2">
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
                   <Button asChild variant="outline" size="sm" className="h-8 gap-1.5 text-xs">
                     <Link href={`/access?range=3d&user=${selected.userId}`} prefetch={false}>
                       在访问分析中查看该用户 <ExternalLink className="size-3" />
                     </Link>
                   </Button>
-                  <span className="self-center text-[11px] text-muted-foreground">
+                  <span className="min-w-0 text-[11px] leading-relaxed text-muted-foreground break-words">
                     评分窗口 {formatDateTime(data?.from ?? 0)} → {formatDateTime(data?.to ?? 0)}
                   </span>
                 </div>

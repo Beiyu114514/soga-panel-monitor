@@ -73,13 +73,13 @@ export function SettingsView() {
       />
 
       <Tabs defaultValue="source" className="gap-4">
-        <div className="overflow-x-auto pb-1">
-          <TabsList>
-            <TabsTrigger value="source">数据源</TabsTrigger>
-            <TabsTrigger value="storage">本地历史库</TabsTrigger>
-            <TabsTrigger value="refresh">刷新与告警</TabsTrigger>
-            <TabsTrigger value="security">安全与访问</TabsTrigger>
-            <TabsTrigger value="about">口径说明</TabsTrigger>
+        <div>
+          <TabsList className="flex h-auto w-full flex-wrap justify-start gap-0.5 sm:inline-flex sm:w-fit sm:flex-nowrap [&_[data-slot=tabs-trigger]]:flex-none sm:[&_[data-slot=tabs-trigger]]:flex-1">
+            <TabsTrigger value="source" className="px-2.5 text-xs sm:text-sm">数据源</TabsTrigger>
+            <TabsTrigger value="storage" className="px-2.5 text-xs sm:text-sm">本地历史库</TabsTrigger>
+            <TabsTrigger value="refresh" className="px-2.5 text-xs sm:text-sm">刷新与告警</TabsTrigger>
+            <TabsTrigger value="security" className="px-2.5 text-xs sm:text-sm">安全与访问</TabsTrigger>
+            <TabsTrigger value="about" className="px-2.5 text-xs sm:text-sm">口径说明</TabsTrigger>
           </TabsList>
         </div>
 
@@ -288,7 +288,7 @@ export function SettingsView() {
                 并记录该分钟的精确 total/up/down；每分钟 1 次请求，失败按 1m → 2m → 4m → 8m → 15m 指数退避。
                 数据用于“态势感知”页面与“访问分析 · 3 天（历史库）”视图。
               </CardDescription>
-              <CardAction className="flex flex-wrap items-center gap-1.5">
+              <CardAction className="col-span-full col-start-1 row-start-3 flex flex-wrap items-center gap-1.5 justify-self-start pt-1 sm:col-span-1 sm:col-start-2 sm:row-span-2 sm:row-start-1 sm:justify-self-end sm:pt-0">
                 <Button
                   variant="outline"
                   size="sm"

@@ -121,7 +121,7 @@ export function McpSettingsForm() {
           <code className="font-mono">SOGA_MCP_TOKEN</code>。认证密钥在服务端加密后写入本地 SQLite，不会回显到浏览器、日志或页面；
           仅同源地址（协议/主机/端口不变）留空时可沿用已有密钥，更换服务器地址时需重新填写认证密钥。保存后立即断开旧连接并用新配置重连。
         </CardDescription>
-        <CardAction className="flex items-center gap-1.5">
+        <CardAction className="col-span-full col-start-1 row-start-3 flex flex-wrap items-center gap-1.5 justify-self-start pt-1 sm:col-span-1 sm:col-start-2 sm:row-span-2 sm:row-start-1 sm:justify-self-end sm:pt-0">
           {demo && (
             <Badge variant="outline" className="h-6 px-2 text-[11px] font-normal">
               演示环境只读
