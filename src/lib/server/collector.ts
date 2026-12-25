@@ -13,6 +13,7 @@ import {
   trackerDomainCount,
 } from "@/lib/server/db";
 import { invalidateMemoPrefix } from "@/lib/server/memo";
+import { fastSampleCount, purgeSamplesAndRollupsInTx, refreshBucketRollupsInTx } from "@/lib/server/rollups";
 
 /**
  * Low-rate collector for the local SQLite history store.
@@ -193,9 +194,16 @@ function insertBucket(bucket: number, data: { total: number; up: number; down: n
          ON CONFLICT(bucket_ts) DO UPDATE SET total = excluded.total, up = excluded.up, down = excluded.down, collected_at = excluded.collected_at`,
       )
       .run(bucket, data.total, data.up, data.down, now);
+    if (inserted > 0 || conn.prepare("SELECT 1 FROM rollup_dirty WHERE bucket_ts = ?").get(bucket)) {
+      refreshBucketRollupsInTx(conn, bucket);
+    }
     conn.exec("COMMIT");
   } catch (err) {
-    conn.exec("ROLLBACK");
+    try {
+      conn.exec("ROLLBACK");
+    } catch {
+      /* preserve original error */
+    }
     throw err;
   }
   invalidateMemoPrefix("awareness:");
@@ -252,12 +260,16 @@ function purgeOld(now: number) {
   const conn = db();
   conn.exec("BEGIN IMMEDIATE");
   try {
-    conn.prepare("DELETE FROM samples WHERE bucket_ts < ?").run(cutoff);
+    purgeSamplesAndRollupsInTx(conn, cutoff);
     conn.prepare("DELETE FROM cycles WHERE bucket_ts < ?").run(cutoff);
     conn.prepare("DELETE FROM totals WHERE bucket_ts < ?").run(cutoff);
     conn.exec("COMMIT");
   } catch (err) {
-    conn.exec("ROLLBACK");
+    try {
+      conn.exec("ROLLBACK");
+    } catch {
+      /* preserve original error */
+    }
     throw err;
   }
   invalidateMemoPrefix("awareness:");
@@ -463,7 +475,7 @@ export function collectorStatus(): CollectorStatus {
       a: number | null;
       b: number | null;
     };
-    const samples = (conn.prepare("SELECT COUNT(*) AS c FROM samples").get() as { c: number }).c;
+    const samples = fastSampleCount(conn);
     const cycleCounts = conn
       .prepare(
         `SELECT COALESCE(SUM(CASE WHEN ok = 1 THEN 1 ELSE 0 END), 0) AS ok,

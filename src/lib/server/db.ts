@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { SCHEMA_SQL, SCHEMA_VERSION } from "@/lib/server/schema";
 import { CURATED_TRACKER_CATEGORIES } from "@/lib/server/tracker-categories";
 import { invalidateMemoPrefix } from "@/lib/server/memo";
+import { markRollupBackfillNeeded } from "@/lib/server/rollups";
 
 /**
  * Local SQLite history store (node:sqlite, no native build step).
@@ -84,17 +85,46 @@ export function openDb(): DatabaseSync {
     if (existingVersion > SCHEMA_VERSION) {
       throw new Error(`数据库版本 ${existingVersion} 高于当前程序支持的 ${SCHEMA_VERSION}`);
     }
-    db.exec(SCHEMA_SQL);
-    // Lightweight in-place migrations for databases created by earlier builds.
-    const cols = db.prepare("PRAGMA table_info(samples)").all() as { name: string }[];
-    if (!cols.some((c) => c.name === "site")) {
-      db.exec("ALTER TABLE samples ADD COLUMN site TEXT NOT NULL DEFAULT ''");
+    const rollupSchemaReady =
+      existingVersion === SCHEMA_VERSION &&
+      (
+        db
+          .prepare(
+            `SELECT COUNT(*) AS c FROM sqlite_master
+             WHERE (type = 'table' AND name IN ('rollup_user_total','rollup_15m_fleet','rollup_5m_fleet','rollup_hour_user_cum'))
+                OR (type = 'index' AND name IN ('rollup_user_domain_latest_ts','rollup_user_host_latest_ts'))
+                OR (type = 'trigger' AND name IN ('samples_ai_dirty','samples_ad_dirty','samples_au_dirty'))`,
+          )
+          .get() as { c: number }
+      ).c === 9;
+    if (!rollupSchemaReady) {
+      db.exec(SCHEMA_SQL);
+      // Lightweight in-place migrations for databases created by earlier builds.
+      const cols = db.prepare("PRAGMA table_info(samples)").all() as { name: string }[];
+      if (!cols.some((c) => c.name === "site")) {
+        db.exec("ALTER TABLE samples ADD COLUMN site TEXT NOT NULL DEFAULT ''");
+      }
+      if (!cols.some((c) => c.name === "tracker_domain")) {
+        db.exec("ALTER TABLE samples ADD COLUMN tracker_domain TEXT NOT NULL DEFAULT ''");
+        db.exec("UPDATE samples SET tracker_domain = host WHERE tracker = 1 AND tracker_domain = ''");
+      }
+      if (
+        existingVersion < 3 ||
+        ((!db.prepare("SELECT 1 FROM rollup_user_total LIMIT 1").get() ||
+          !db.prepare("SELECT 1 FROM rollup_15m_fleet LIMIT 1").get()) &&
+          db.prepare("SELECT 1 FROM samples LIMIT 1").get())
+      ) {
+        markRollupBackfillNeeded(db);
+      }
+      if (existingVersion < SCHEMA_VERSION) db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+    } else if (
+      !db.prepare("SELECT 1 FROM rollup_user_total LIMIT 1").get() &&
+      !db.prepare("SELECT 1 FROM rollup_dirty LIMIT 1").get() &&
+      db.prepare("SELECT 1 FROM samples LIMIT 1").get()
+    ) {
+      // Self-heal if samples exist in a v3 DB whose rollups were left empty without dirty markers.
+      markRollupBackfillNeeded(db);
     }
-    if (!cols.some((c) => c.name === "tracker_domain")) {
-      db.exec("ALTER TABLE samples ADD COLUMN tracker_domain TEXT NOT NULL DEFAULT ''");
-      db.exec("UPDATE samples SET tracker_domain = host WHERE tracker = 1 AND tracker_domain = ''");
-    }
-    if (existingVersion < SCHEMA_VERSION) db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     g.__sogaDb = db;
     g.__sogaDbError = null;
     g.__sogaDbPath = file;
