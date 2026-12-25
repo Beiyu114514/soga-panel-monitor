@@ -30,7 +30,7 @@ import { StatusBadge } from "@/components/shared/status-badge";
 import { ChartFrame } from "@/components/charts/chart-frame";
 import { AwarenessTrend } from "@/components/awareness/awareness-trend";
 import { RiskLevelBadge, ScoreMeter, categoryLabel } from "@/components/awareness/risk-badge";
-import { useAwareness, useCollectorRun, useOverview } from "@/lib/client/hooks";
+import { useAwareness, useCollectorRun, useHealth } from "@/lib/client/hooks";
 import { useNow } from "@/components/shared/use-mounted";
 import { formatAgo, formatBytes, formatCount, formatDateTime, formatPercent, formatShortDateTime } from "@/lib/shared/format";
 import type { AwarenessRangeKey } from "@/lib/shared/dto";
@@ -74,7 +74,8 @@ export function AwarenessView() {
   const filters = React.useMemo(() => parseFilters(new URLSearchParams(spString)), [spString]);
   const query = React.useMemo(() => buildQuery(filters), [filters]);
   const awareness = useAwareness(query);
-  const { data: overview } = useOverview();
+  const { data: health } = useHealth();
+  const demo = health?.demo ?? false;
   const collector = useCollectorRun();
   const now = useNow();
   const [selectedId, setSelectedId] = React.useState<number | null>(null);
@@ -96,16 +97,13 @@ export function AwarenessView() {
 
   const nodeName = React.useCallback(
     (sogaNodeId: number): string | null => {
-      const hit = (overview?.nodes ?? []).find((n) => n.sogaNodeIds.includes(sogaNodeId));
-      return hit?.name ?? null;
+      return data?.nodeNames?.[String(sogaNodeId)] ?? null;
     },
-    [overview],
+    [data?.nodeNames],
   );
 
   const onCollect = () => {
-    collector.mutate(5, {
-      onSuccess: () => awareness.refetch(),
-    });
+    collector.mutate(5);
   };
 
   return (
@@ -164,20 +162,24 @@ export function AwarenessView() {
               size="sm"
               className="h-7 gap-1.5 px-2 text-xs"
               onClick={onCollect}
-              disabled={collector.isPending || !data?.collector.enabled}
-              title="立即从面板拉取最近 5 分钟的访问记录样本"
+              disabled={demo || collector.isPending || !data?.collector.enabled}
+              title={demo ? "演示环境为只读，采集器由服务端自动调度" : "立即从面板拉取最近 5 分钟的访问记录样本"}
             >
               <RefreshCw className={cn("size-3.5", collector.isPending && "animate-spin")} />
               {collector.isPending ? "采集中…" : "采集最近 5 分钟"}
             </Button>
           </div>
         </div>
-        {collector.data && (
+        {collector.isError ? (
+          <p className="text-[11px] text-critical" role="alert">
+            {collector.error instanceof Error ? collector.error.message : "手动采集失败"}
+          </p>
+        ) : collector.data ? (
           <p className={cn("text-[11px]", collector.data.ok ? "text-muted-foreground" : "text-critical")}>
             {collector.data.note}
             {collector.data.ok && collector.data.collected === 0 ? "（面板访问日志后端可能仍在恢复）" : ""}
           </p>
-        )}
+        ) : null}
       </div>
 
       <div className="mt-4 grid gap-4">
@@ -462,7 +464,7 @@ export function AwarenessView() {
                     <Database className="size-4 text-muted-foreground" /> 本地历史库
                   </CardTitle>
                   <CardDescription className="text-xs leading-relaxed">
-                    SQLite（node:sqlite，WAL）存于容器卷 <code className="font-mono">/app/data</code>；采集每分钟 1 次、退避重试，自动清理 3 天前数据。
+                    SQLite（node:sqlite，WAL）存于容器卷 <code className="font-mono">/data</code>；采集每分钟 1 次、退避重试，自动清理 3 天前数据。
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="grid gap-2 text-xs">
@@ -500,7 +502,7 @@ export function AwarenessView() {
                     </p>
                   )}
                   <p className="text-[11px] leading-relaxed text-muted-foreground">
-                    方法说明：MCP 单次最多返回 200 条、单次时间跨度 ≤ 24h；采集器每分钟取 1 个 200 条样本（按小时奇偶交替“下行优先 / 时间优先”），
+                    方法说明：MCP 单次最多返回 200 条、单次时间跨度 ≤ 24h；采集器每分钟取 1 个 200 条样本（按分钟奇偶交替“下行优先 / 时间优先”），
                     因此排行是样本口径，同期精确总量来自每分钟 <code className="font-mono">page_size=1</code> 汇总。3 天全量明细无法通过 MCP
                     拉取（每小时约 40 万条），如需逐条审计请直连面板的 ClickHouse。
                   </p>

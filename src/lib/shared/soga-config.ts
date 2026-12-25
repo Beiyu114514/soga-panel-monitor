@@ -5,7 +5,8 @@
 export function parseSogaNodeIds(config: string): number[] {
   if (!config) return [];
   const ids = new Set<number>();
-  for (const line of config.split(/\r?\n/)) {
+  for (const rawLine of config.split(/\r?\n/)) {
+    const line = rawLine.replace(/#.*$/, "");
     const m = /^\s*(?:node_id|nodes)\s*=\s*(.+)$/.exec(line);
     if (!m) continue;
     for (const raw of m[1].split(/[;,\s]+/)) {
@@ -17,11 +18,12 @@ export function parseSogaNodeIds(config: string): number[] {
 }
 
 const SENSITIVE_KEY =
-  /(?:^|_)(?:key|secret|token|password|passwd|auth|credential)$|key$|secret|password|passwd|token/i;
+  /(?:^|_)(?:key|secret|token|password|passwd|pass|auth|credential|dsn|cookie)$|key$|secret|password|passwd|token/i;
+const SENSITIVE_VALUE = /[a-z][a-z0-9+.-]*:\/\/[^/\s@]+@/i;
 
 export type RedactedLine = { key: string; value: string; masked: boolean };
 
-/** Parse `key=value` lines and mask values whose key looks secret. */
+/** Parse `key=value` lines and mask values whose key or value looks secret. */
 export function redactConfigLines(config: string): RedactedLine[] {
   const lines: RedactedLine[] = [];
   for (const raw of config.split(/\r?\n/)) {
@@ -34,7 +36,7 @@ export function redactConfigLines(config: string): RedactedLine[] {
     }
     const key = line.slice(0, eq).trim();
     const value = line.slice(eq + 1).trim();
-    if (SENSITIVE_KEY.test(key)) {
+    if (SENSITIVE_KEY.test(key) || SENSITIVE_VALUE.test(value)) {
       lines.push({ key, value: "••••••••", masked: true });
     } else {
       lines.push({ key, value, masked: false });

@@ -115,6 +115,12 @@ function backoffMs(failures: number): number {
   return Math.min(15 * 60_000, base * 2 ** Math.min(Math.max(failures, 1) - 1, 5));
 }
 
+function nextScheduledRun(now: number): number {
+  const interval = intervalMs();
+  // Align to completed minute boundaries (+5s buffer) while respecting COLLECTOR_INTERVAL_SEC.
+  return Math.floor(now / 60_000) * 60_000 + Math.max(60_000, interval) + 5_000;
+}
+
 function errorText(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err);
   if (/acquire conn timeout/i.test(raw)) return "面板访问日志后端（ClickHouse）连接池繁忙，稍后自动重试";
@@ -303,7 +309,7 @@ async function runOnce(opts: RunOpts = {}): Promise<CollectorRunResult> {
     // Oldest first so history fills in order.
     pending = pending.slice(0, maxBuckets);
 
-    const nextMinute = Math.floor(now / 60_000) * 60_000 + 65_000;
+    const nextMinute = nextScheduledRun(now);
     if (pending.length === 0) {
       writeState({ last_run_at: now, running: 1, next_run_at: nextMinute, cycle_sec: Math.round(intervalMs() / 1000) });
       return { ok: true, collected: 0, failed: 0, note: "最新窗口已采集", nextRunAt: nextMinute };
@@ -315,13 +321,15 @@ async function runOnce(opts: RunOpts = {}): Promise<CollectorRunResult> {
         await collectBucket(bucket);
         collected++;
       } catch (err) {
+        const failAt = Date.now();
         const failures = state.failures + 1;
-        const nextRunAt = now + backoffMs(failures);
+        const nextRunAt = failAt + backoffMs(failures);
         const note = err instanceof Error ? err.message : String(err);
         writeState({
           running: 1,
-          last_run_at: now,
-          last_error_at: Date.now(),
+          last_run_at: failAt,
+          last_ok_at: collected > 0 ? failAt : state.last_ok_at,
+          last_error_at: failAt,
           last_error: note,
           failures,
           next_run_at: nextRunAt,
@@ -331,11 +339,12 @@ async function runOnce(opts: RunOpts = {}): Promise<CollectorRunResult> {
       }
     }
 
-    const nextRunAt = Math.floor(Date.now() / 60_000) * 60_000 + 65_000;
+    const doneAt = Date.now();
+    const nextRunAt = nextScheduledRun(doneAt);
     writeState({
       running: 1,
-      last_run_at: Date.now(),
-      last_ok_at: Date.now(),
+      last_run_at: doneAt,
+      last_ok_at: doneAt,
       last_error: "",
       failures: 0,
       next_run_at: nextRunAt,
@@ -358,12 +367,18 @@ async function runOnce(opts: RunOpts = {}): Promise<CollectorRunResult> {
 
 export function runCollectorNow(opts: { minutes?: number } = {}): Promise<CollectorRunResult> {
   const minutes = Math.max(1, Math.min(opts.minutes ?? 5, MAX_MANUAL_MINUTES));
-  try {
-    writeState({ next_run_at: 0 });
-  } catch {
-    /* openDb error will surface in runOnce */
-  }
+  // `manual: true` bypasses next_run_at inside runOnce without clobbering an active backoff when busy.
   return runOnce({ manual: true, lookbackMinutes: minutes, maxBuckets: minutes });
+}
+
+/** Clear exponential backoff so the collector retries promptly after MCP config changes. */
+export function resetCollectorBackoff() {
+  if (!storeEnabled()) return;
+  try {
+    writeState({ next_run_at: 0, failures: 0, last_error: "" });
+  } catch {
+    /* ignore if db unavailable */
+  }
 }
 
 export function startCollector() {

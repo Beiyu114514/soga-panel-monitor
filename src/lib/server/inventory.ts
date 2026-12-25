@@ -12,13 +12,26 @@ import type { InventoryDTO } from "@/lib/shared/dto";
 import { redactConfigLines } from "@/lib/shared/soga-config";
 
 export async function getInventory(): Promise<InventoryDTO> {
-  const [confsRes, certsRes, versionsRes, stacksRes, groupsRes] = await Promise.allSettled([
+  const results = await Promise.allSettled([
     callTool("conf.list", {}, listSchema(ConfSchema), { cacheMs: 300_000 }),
     callTool("cert.list", {}, listSchema(CertSchema), { cacheMs: 300_000 }),
     callTool("version.list", {}, listSchema(VersionSchema), { cacheMs: 300_000 }),
     callTool("stack.list", {}, listSchema(StackSchema), { cacheMs: 300_000 }),
     callTool("node_group.list", {}, listSchema(NodeGroupSchema), { cacheMs: 300_000 }),
   ]);
+  const [confsRes, certsRes, versionsRes, stacksRes, groupsRes] = results;
+
+  const rejected = results.filter((r): r is PromiseRejectedResult => r.status === "rejected");
+  if (rejected.length === results.length) {
+    throw rejected[0].reason;
+  }
+
+  const labels = ["配置", "证书", "版本", "Docker 服务", "节点分组"];
+  const failedLabels = results
+    .map((r, i) => (r.status === "rejected" ? labels[i] : null))
+    .filter((x): x is string => x !== null);
+  const warnings =
+    failedLabels.length > 0 ? [`部分资源清单暂未取到（${failedLabels.join("、")}），其余数据不受影响`] : [];
 
   const confsRaw = confsRes.status === "fulfilled" ? confsRes.value.data.list : [];
   const confDetails = await Promise.all(
@@ -73,8 +86,19 @@ export async function getInventory(): Promise<InventoryDTO> {
       sort: v.sort,
       refCount: v.ref_count,
     })),
-    stacks: pick(stacksRes),
+    stacks: pick(stacksRes).map((s) => ({
+      id: s.id,
+      name: s.name,
+      images: s.images,
+      stopped: s.stopped,
+      machines: s.machines.map((m) => ({
+        node_id: m.node_id,
+        state: m.state,
+        message: m.message,
+      })),
+    })),
     groups: pick(groupsRes),
     fetchedAt: Date.now(),
+    warnings,
   };
 }

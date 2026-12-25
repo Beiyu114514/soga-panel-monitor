@@ -47,7 +47,7 @@ const TOOL_NOTES: Record<string, string> = {
 };
 
 export function SettingsView() {
-  const { data: health, isError: healthError, refetch: refetchHealth, isFetching } = useHealth();
+  const { data: health, isError: healthError, isFetching } = useHealth();
   const { data: inventory } = useInventory();
   const storageQuery = useStorage();
   const runCollector = useCollectorRun();
@@ -153,7 +153,6 @@ export function SettingsView() {
                   className="h-7 gap-1.5 px-2 text-xs"
                   onClick={() => {
                     refresh.mutate();
-                    refetchHealth();
                   }}
                   disabled={refresh.isPending || isFetching}
                 >
@@ -367,7 +366,7 @@ export function SettingsView() {
               )}
               <p className="text-[11px] leading-relaxed text-muted-foreground">
                 环境变量：<code className="font-mono">SOGA_DB_PATH</code>（默认 <code className="font-mono">./data/soga-monitor.db</code>，容器内为{" "}
-                <code className="font-mono">/app/data/soga-monitor.db</code>）、<code className="font-mono">HISTORY_RETENTION_HOURS</code>（默认 72）、
+                <code className="font-mono">/data/soga-monitor.db</code>）、<code className="font-mono">HISTORY_RETENTION_HOURS</code>（默认 72）、
                 <code className="font-mono">COLLECTOR_ENABLED</code>（默认开启，设为 0 关闭）、<code className="font-mono">COLLECTOR_INTERVAL_SEC</code>（默认 60）、
                 <code className="font-mono">COLLECTOR_INITIAL_BACKFILL_MIN</code>（首次启动补齐分钟数，默认 6）。
               </p>
@@ -412,7 +411,7 @@ export function SettingsView() {
               </CardHeader>
               <CardContent className="grid gap-2 text-[11px] leading-relaxed text-muted-foreground">
                 <p>
-                  写入磁盘的位置由 <code className="font-mono">SOGA_DB_PATH</code> 控制；Docker Compose 将命名卷挂载到 <code className="font-mono">/app/data</code>，重建容器不会丢失历史。
+                  写入磁盘的位置由 <code className="font-mono">SOGA_DB_PATH</code> 控制；Docker Compose 将命名卷挂载到 <code className="font-mono">/data</code>，重建容器不会丢失历史。
                 </p>
                 <p>
                   <span className="font-medium text-foreground">SQLite 不能满足的情况：</span>如果需要保存 3 天全量连接（每小时约 40 万条、3 天约 3000 万行，且 MCP 限 200 条/页、2000 条/查询、24 小时跨度，无法通过 MCP 全量导出），

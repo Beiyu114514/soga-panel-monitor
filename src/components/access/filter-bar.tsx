@@ -158,7 +158,7 @@ export function AccessFilterBar({
           variant="ghost"
           size="sm"
           className="h-7 gap-1 px-2 text-xs text-muted-foreground"
-          onClick={() => apply({ desc: initial.desc ? null : "0" })}
+          onClick={() => apply({ desc: initial.desc ? "0" : null })}
           aria-label={initial.desc ? "当前倒序，点击改为正序" : "当前正序，点击改为倒序"}
         >
           <ChevronDown className={cn("size-3.5 transition-transform", !initial.desc && "rotate-180")} />

@@ -68,6 +68,7 @@ node scripts/demo/start-demo.mjs --seed     # 重建 72 小时合成历史
 | `DASHBOARD_PASSWORD` | 否 | 设置后启用密码登录；留空表示不启用。仅存于 env，不写入数据库、不返回浏览器 |
 | `AUTH_SECRET` | 否 | 会话 Cookie 的 HMAC 签名密钥；默认由 `DASHBOARD_PASSWORD` 派生 |
 | `FORCE_HTTPS` | 否 | 上游终止 TLS 但缺少 `X-Forwarded-Proto` 时设为 `1`，让 Cookie 带 Secure |
+| `TRUST_PROXY_HOPS` | 否 | 登录限速可信反向代理层数；默认 `0`（直连模式，忽略 `X-Forwarded-For` / `X-Real-IP` 防伪造绕过），单层反代设为 `1` |
 | `NEXT_PUBLIC_TZ` | 否 | 展示时区，默认 `Asia/Shanghai` |
 | `SOGA_DB_PATH` | 否 | SQLite 文件路径，默认 `./data/soga-monitor.db`；Docker 镜像为 `/data/soga-monitor.db` |
 | `SOGA_TRACKER_LIST` | 否 | 公开域名库文件，默认 `./data/public-domains.txt`；Docker 镜像为 `/app/trackers/public-domains.txt` |
@@ -78,9 +79,9 @@ node scripts/demo/start-demo.mjs --seed     # 重建 72 小时合成历史
 | `COLLECTOR_CATCHUP_MIN` | 否 | 每次调度最多回补的缺失分钟数，默认 `3` |
 | `SOGA_DB_DISABLED` | 否 | 设为 `1` 完全不启用本地 SQLite（仅实时模式） |
 
-**MCP 端点优先级**：设置页保存的值 > `SOGA_MCP_URL` / `SOGA_MCP_TOKEN` > 未配置。设置页保存的认证密钥使用 AES-256-GCM 加密后写入本地 SQLite，密钥文件为数据库同目录的 `.mcp-key`（0600）；接口只返回“是否已配置”，从不回显明文。保存后服务端会断开旧 MCP 连接并清空缓存，用新配置重连。备份/迁移 SQLite 时请一并保留 `.mcp-key`。
+**MCP 端点优先级**：设置页保存的值 > `SOGA_MCP_URL` / `SOGA_MCP_TOKEN` > 未配置。设置页保存的认证密钥使用 AES-256-GCM 加密后写入本地 SQLite，密钥文件为数据库同目录的 `.mcp-key`（0600，已加入 `.gitignore` / `.dockerignore`）；接口只返回“是否已配置”，从不回显明文。**跨源密钥保护**：仅当目标地址与已有配置完全同源（协议、主机、端口一致）时，保存或测试连接（probe）才允许留空沿用已有密钥；更换服务器源时必须显式提供新密钥，不会把旧密钥发送到新地址。若 `.mcp-key` 无法持久化会直接报错，避免写入不可解密密文。保存或清除设置后服务端会断开旧 MCP 连接、清空缓存并重置采集器退避，用新配置重连。备份/迁移 SQLite 时请一并保留 `.mcp-key`。
 
-**安全建议**：生产环境放在 HTTPS 反向代理之后；优先使用现有 SSO（把密码留空、由代理鉴权），或设置强 `DASHBOARD_PASSWORD`。登录接口按 IP 限速（10 次 / 10 分钟），会话为 HttpOnly + SameSite=Lax + HMAC 签名，7 天过期。密码只在服务端 env 中读取，不落库、不打日志、不通过 API/页面返回，界面只显示“是否已启用”。
+**安全建议**：生产环境放在 HTTPS 反向代理之后；优先使用现有 SSO（把密码留空、由代理鉴权），或设置强 `DASHBOARD_PASSWORD`。登录接口按 IP 限速（10 次 / 10 分钟），默认 `TRUST_PROXY_HOPS=0` 不信任客户端转发头，反代场景请按实际代理层数设置 `TRUST_PROXY_HOPS`（如单层 Nginx/Caddy 设为 `1`）。所有写接口（`/api/settings/mcp`、`/api/auth/*`、`/api/collector/run`、`/api/refresh`）均校验 `Sec-Fetch-Site` / `Origin` 与 `Content-Type`，拦截跨站及 `no-cors` 表单/纯文本请求。会话为 HttpOnly + SameSite=Lax + HMAC 签名，7 天过期；密码采用定长 HMAC-SHA256 摘要做常量时间比对，仅在服务端 env 中读取，不落库、不打日志、不通过 API/页面返回，界面只显示“是否已启用”。
 
 ### Docker
 
@@ -103,9 +104,9 @@ docker compose up -d --build
 ```
 
 - **服务端 MCP 客户端**：懒连接、断线重连、25s 超时、`busy` 指数退避（最多 3 次）、访问日志查询串行化（面板对并发很敏感）。
-- **缓存**：`system.status` 30s、实例列表 60s、配置/证书/版本 300s、访问汇总 90s、访问查询 40–60s；组合查询（全网趋势、节点指标）另有 45–55s 的 memo，并做 in-flight 去重。
+- **缓存**：`system.status` 30s、实例列表 60s、配置/证书/版本 300s、访问汇总 90s、访问查询 40–60s；组合查询（全网趋势、节点指标）另有 45–55s 的 memo，并做 in-flight 去重。侧边栏、顶栏与命令面板仅轮询轻量的 `/api/status`（单次缓存 `system.status`），非总览页不触发全节点指标与访问日志聚合。
 - **降级**：MCP 返回错误时，如有上一次成功值则以 `stale` 标记返回；实时访问查询失败时，若本地历史有数据则回退到 SQLite 样本并在页面提示；采集失败按 1m → 2m → 4m → 8m → 15m 退避并记录在设置页。
-- **密钥**：`SOGA_MCP_TOKEN`（或设置页保存的密钥）只在服务端使用；日志与浏览器都拿不到。设置页密钥加密后存于 SQLite，接口仅返回是否已配置；配置中的 `soga_key` / `webapi_key` / `password` / `token` 等值在服务端脱敏为 `••••••••`。SSH 凭据、证书私钥不进入 DTO。访问密码同样只在服务端 env 中比较，不写入 SQLite。
+- **密钥**：`SOGA_MCP_TOKEN`（或设置页保存的密钥）只在服务端使用，且不允许跨源复用；日志与浏览器都拿不到。设置页密钥加密后存于 SQLite，接口仅返回是否已配置；配置中的 `soga_key` / `webapi_key` / `password` / `token` / `*_pass` / `*_dsn` / `*_cookie` 及内嵌 URL 凭据（`://user:pass@`）在服务端脱敏为 `••••••••`。SSH 凭据、证书私钥及 Stack 附加字段不进入 DTO。访问密码同样只在服务端 env 中做定长 HMAC 常量时间比较，不写入 SQLite。
 
 ### 本地历史库与采集器（SQLite）
 
@@ -177,7 +178,7 @@ stack.list, stack.get, access_log.query
 src/
   app/
     (app)/                 监控台页面：总览 / 态势感知 / 节点 / 访问分析 / 资源清单 / 设置
-    api/                   BFF：overview、awareness、nodes/[id]、access、storage、collector/run、inventory、health、refresh、auth
+    api/                   BFF：status、overview、awareness、nodes/[id]、access、storage、collector/run、inventory、health、refresh、auth
     login/                 密码登录页
   instrumentation.ts       服务启动时启动采集器（构建期跳过）
   components/
@@ -195,11 +196,12 @@ src/
       collector.ts         每分钟采样、退避、清理、状态
       awareness.ts         态势感知聚合与评分调用
       access-history.ts    3 天历史查询（SQLite）
-      overview/ node/ access/ inventory/ health/ auth/ DTO
+      request-security.ts  写接口同源校验、反代 IP 解析、安全跳转校验
+      overview/ status/ node/ access/ inventory/ health/ auth/ DTO
     shared/                纯函数：格式化、健康判定、配置解析/脱敏、访问参数、风险评分、态势参数
   proxy.ts                 密码门禁（Next 16 proxy）
 data/public-domains.txt    公开追踪/广告域名库（StevenBlack hosts + 内置归类）
-tests/                     Vitest 单元测试（格式化、健康、配置、参数、风险评分、SQLite schema）
+tests/                     Vitest 单元测试（格式化、健康、配置、参数、风险评分、SQLite schema、安全校验）
 scripts/                   契约检查、截图/交互/登录验证脚本（开发用）
 ```
 
@@ -214,7 +216,7 @@ scripts/                   契约检查、截图/交互/登录验证脚本（开
 | `npm test` | Vitest（格式化、阈值/告警、配置解析脱敏、访问参数、风险评分、态势参数、SQLite schema） |
 | `node --env-file=.env.local scripts/check-contract.mjs` | 对真实 MCP 做只读契约检查（工具白名单、字段形状、24h/分页限制、node_id 映射） |
 | `node scripts/shot.mjs` / `node scripts/interact.mjs` / `node scripts/auth-test.mjs` | 本地 Playwright 截图、交互巡检与登录流程检查（开发用，需要先启动服务） |
-| `POST /api/collector/run` | 手动触发采集（`{ "minutes": 5 }`，最多 30；5 秒内限一次；需登录态） |
+| `POST /api/collector/run` | 手动触发采集（传 JSON 体需带 `Content-Type: application/json`，如 `{ "minutes": 5 }`，最多 30；5 秒内限一次；需登录态与同源校验） |
 | `SOGA_DB_PATH=/tmp/soga-demo.db node scripts/seed-demo.mjs` | 生成 26 小时可复现的演示数据（合成，仅用于 UI 巡检；脚本会拒绝非 demo/tmp/test 路径） |
 
 ## 已知限制与后续

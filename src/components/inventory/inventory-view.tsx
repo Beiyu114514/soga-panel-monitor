@@ -5,7 +5,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { EmptyState, ErrorState, PageHeader, PageSkeleton } from "@/components/shared/states";
+import { EmptyState, ErrorState, PageHeader, PageSkeleton, WarningsAlert } from "@/components/shared/states";
 import { useInventory } from "@/lib/client/hooks";
 import { formatDateTime } from "@/lib/shared/format";
 import { cn } from "@/lib/utils";
@@ -39,6 +39,8 @@ export function InventoryView() {
           </Badge>
         }
       />
+
+      <WarningsAlert warnings={data.warnings ?? []} className="mb-4" />
 
       <Tabs defaultValue="confs" className="gap-4">
         <div className="overflow-x-auto pb-1">

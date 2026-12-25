@@ -20,7 +20,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { NAV_ICONS } from "@/components/shell/icons";
 import { NAV_ITEMS, activeNav } from "@/components/shell/nav";
-import { useOverview } from "@/lib/client/hooks";
+import { useFleetStatus } from "@/lib/client/hooks";
 import { cn } from "@/lib/utils";
 
 export function AppSidebar() {
@@ -28,10 +28,10 @@ export function AppSidebar() {
   const active = activeNav(pathname);
   const { state } = useSidebar();
   const collapsed = state === "collapsed";
-  const { data, isError } = useOverview();
+  const { data, isError } = useFleetStatus();
 
-  const online = data ? data.nodes.filter((n) => n.online).length : null;
-  const total = data?.nodes.length ?? null;
+  const online = data?.nodesOnline ?? null;
+  const total = data?.nodesTotal ?? null;
 
   const groups = [
     { label: "监控", hrefs: ["/", "/awareness", "/nodes", "/access"] },

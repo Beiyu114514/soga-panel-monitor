@@ -9,6 +9,8 @@ import type { McpProbeDTO, McpSettingsViewDTO, McpSource } from "@/lib/shared/dt
 import {
   normalizeMcpCredential,
   resolveMcp,
+  resolveProbeCredential,
+  sameUrlOrigin,
   stripUrlCredentials,
   validateMcpUrl,
 } from "@/lib/shared/mcp-config";
@@ -45,26 +47,50 @@ function keyFile(): string {
   return path.join(path.dirname(dbPath()), KEY_FILE);
 }
 
-function localKey(): Buffer {
+function readLocalKey(): Buffer | null {
   const file = keyFile();
   try {
     const text = fs.readFileSync(/* turbopackIgnore: true */ file, "utf8").trim();
-    if (text) return Buffer.from(text, "base64url");
-  } catch {
-    /* create below */
+    if (!text) return null;
+    const key = Buffer.from(text, "base64url");
+    if (key.length !== 32) {
+      g.__sogaMcpKeyWarning = `密钥文件 ${KEY_FILE} 长度无效（应为 32 字节）`;
+      return null;
+    }
+    g.__sogaMcpKeyWarning = undefined;
+    return key;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (code && code !== "ENOENT") {
+      g.__sogaMcpKeyWarning = err instanceof Error ? err.message : String(err);
+    }
+    return null;
   }
+}
+
+function ensureLocalKey(): Buffer {
+  const existing = readLocalKey();
+  if (existing) return existing;
+  const file = keyFile();
   const key = crypto.randomBytes(32);
   try {
     fs.mkdirSync(/* turbopackIgnore: true */ path.dirname(file), { recursive: true });
-    fs.writeFileSync(/* turbopackIgnore: true */ file, key.toString("base64url"), { mode: 0o600 });
+    fs.writeFileSync(/* turbopackIgnore: true */ file, key.toString("base64url"), { mode: 0o600, flag: "wx" });
+    g.__sogaMcpKeyWarning = undefined;
+    return key;
   } catch (err) {
-    g.__sogaMcpKeyWarning = err instanceof Error ? err.message : String(err);
+    if ((err as NodeJS.ErrnoException)?.code === "EEXIST") {
+      const raced = readLocalKey();
+      if (raced) return raced;
+    }
+    const message = err instanceof Error ? err.message : String(err);
+    g.__sogaMcpKeyWarning = message;
+    throw new Error(`无法持久化 MCP 密钥文件（${KEY_FILE}）：${message}`);
   }
-  return key;
 }
 
 function seal(plain: string): string {
-  const key = localKey();
+  const key = ensureLocalKey();
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
   const enc = Buffer.concat([cipher.update(plain, "utf8"), cipher.final()]);
@@ -76,7 +102,8 @@ function unseal(sealed: string): string | null {
   const parts = sealed.split(".");
   if (parts.length !== 4 || parts[0] !== "v1") return null;
   try {
-    const key = localKey();
+    const key = readLocalKey();
+    if (!key) return null;
     const decipher = crypto.createDecipheriv("aes-256-gcm", key, Buffer.from(parts[1], "base64url"));
     decipher.setAuthTag(Buffer.from(parts[2], "base64url"));
     const out = Buffer.concat([decipher.update(Buffer.from(parts[3], "base64url")), decipher.final()]);
@@ -136,7 +163,7 @@ export function getMcpSettingsView(): McpSettingsViewDTO {
   return {
     storeEnabled: storeEnabled(),
     storeError: storeError ?? g.__sogaMcpKeyWarning ?? null,
-    env: { url: envUrl || null, credentialSet: envCredentialSet },
+    env: { url: envUrl ? stripUrlCredentials(envUrl) : null, credentialSet: envCredentialSet },
     saved,
     effective: {
       url: stripUrlCredentials(eff.url),
@@ -151,7 +178,10 @@ export function getMcpSettingsView(): McpSettingsViewDTO {
 
 export type SaveInput = { url: string; credential?: string | null };
 
-/** Save an override. An omitted/blank credential keeps the previously saved one. */
+/**
+ * Save an override. An omitted/blank credential keeps the previously saved one
+ * (or falls back to the env credential) only when the endpoint origin is unchanged.
+ */
 export function saveMcpSettings(input: SaveInput): { url: string; credentialSet: boolean } {
   if (!storeEnabled()) throw new Error("本地数据库已关闭（SOGA_DB_DISABLED=1），无法保存 MCP 设置");
   const checked = validateMcpUrl(input.url);
@@ -159,10 +189,29 @@ export function saveMcpSettings(input: SaveInput): { url: string; credentialSet:
   const previous = readSaved(true);
   const provided = input.credential == null ? "" : normalizeMcpCredential(input.credential);
   if (provided.length > 4096) throw new Error("认证密钥过长（上限 4096 字符）");
-  const credential = provided || previous?.credential || null;
+
+  const envUrl = (process.env.SOGA_MCP_URL ?? "").trim();
+  const envCred = normalizeMcpCredential(process.env.SOGA_MCP_TOKEN ?? "");
+  const canReuseSaved = Boolean(previous?.credential && previous.url && sameUrlOrigin(checked.url, previous.url));
+  const canReuseEnv = Boolean(envUrl && envCred && sameUrlOrigin(checked.url, envUrl));
+
+  let credential: string | null;
+  if (provided) {
+    credential = provided;
+  } else if (canReuseSaved) {
+    credential = previous!.credential;
+  } else if (canReuseEnv) {
+    credential = null;
+  } else if (previous?.credential || envCred) {
+    throw new Error("更换 MCP 服务器地址（协议/主机/端口）时请重新填写认证密钥，不会将已有密钥发送到新源");
+  } else {
+    credential = null;
+  }
+
+  const sealed = credential ? seal(credential) : "";
   setMeta(META_URL, checked.url);
   setMeta(META_AT, String(Date.now()));
-  setMeta(META_KEY, credential ? seal(credential) : "");
+  setMeta(META_KEY, sealed);
   invalidate();
   return { url: checked.url, credentialSet: Boolean(credential) };
 }
@@ -182,9 +231,21 @@ export async function probeMcp(rawUrl: string, rawCredential?: string | null): P
   const checked = validateMcpUrl(rawUrl);
   if (!checked.ok) return { ok: false, error: checked.message };
   const saved = readSaved(true);
-  const provided = rawCredential == null ? "" : normalizeMcpCredential(rawCredential);
-  const credential = provided || saved?.credential || normalizeMcpCredential(process.env.SOGA_MCP_TOKEN ?? "");
-  if (!credential) return { ok: false, error: "缺少认证密钥：请填写密钥，或先保存过密钥" };
+  const { credential, blockedCrossOrigin } = resolveProbeCredential({
+    targetUrl: checked.url,
+    provided: rawCredential,
+    saved: saved ? { url: saved.url, credential: saved.credential } : null,
+    envUrl: process.env.SOGA_MCP_URL ?? "",
+    envCredential: process.env.SOGA_MCP_TOKEN ?? "",
+  });
+  if (!credential) {
+    return {
+      ok: false,
+      error: blockedCrossOrigin
+        ? "探测不同源的 MCP 服务器时请显式填写认证密钥（出于安全考虑，不会将已有密钥发送到新地址）"
+        : "缺少认证密钥：请填写密钥，或先保存过密钥",
+    };
+  }
   const client = new Client({ name: "soga-monitor-probe", version: "1.0.0" });
   const t0 = Date.now();
   try {
@@ -198,10 +259,32 @@ export async function probeMcp(rawUrl: string, rawCredential?: string | null): P
           .filter((c): c is { type: string; text?: string } => !!c && typeof c === "object")
           .filter((c) => c.type === "text" && typeof c.text === "string")
           .map((c) => c.text as string)
-          .join("")
+          .join("\n")
       : "";
-    const body = text ? (JSON.parse(text) as { version?: string }) : {};
-    return { ok: true, panelVersion: body.version, latencyMs: Date.now() - t0 };
+    if (result.isError) {
+      let errMsg = text || "MCP 工具返回错误";
+      try {
+        const parsed = JSON.parse(text) as { code?: string; message?: string };
+        if (parsed && typeof parsed === "object" && (parsed.message || parsed.code)) {
+          errMsg = String(parsed.message ?? parsed.code);
+        }
+      } catch {
+        /* plain text error */
+      }
+      return { ok: false, error: errMsg.slice(0, 300), latencyMs: Date.now() - t0 };
+    }
+    const body = (
+      result.structuredContent && typeof result.structuredContent === "object"
+        ? result.structuredContent
+        : text
+          ? JSON.parse(text)
+          : {}
+    ) as { version?: unknown };
+    return {
+      ok: true,
+      panelVersion: typeof body.version === "string" ? body.version : undefined,
+      latencyMs: Date.now() - t0,
+    };
   } catch (err) {
     const raw = err instanceof Error ? err.message : String(err);
     const error = /unauthori[sz]ed|\b401\b/i.test(raw)

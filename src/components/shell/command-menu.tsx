@@ -16,7 +16,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { NAV_ICONS } from "@/components/shell/icons";
 import { NAV_ITEMS } from "@/components/shell/nav";
-import { useOverview } from "@/lib/client/hooks";
+import { useFleetStatus } from "@/lib/client/hooks";
 
 function looksLikeIp(q: string): boolean {
   if (/^\d{1,3}(\.\d{1,3}){0,3}\.?$/.test(q)) return true;
@@ -27,7 +27,7 @@ export function CommandMenu({ trigger }: { trigger?: React.ReactNode }) {
   const router = useRouter();
   const [open, setOpen] = React.useState(false);
   const [query, setQuery] = React.useState("");
-  const { data } = useOverview();
+  const { data } = useFleetStatus();
 
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

@@ -40,7 +40,7 @@ import { RankBars } from "@/components/charts/rank-bars";
 import { ChartFrame, SimpleTable } from "@/components/charts/chart-frame";
 import { AccessHistoryChart, historyTableRows } from "@/components/access/history-chart";
 import { AccessFilterBar, type AccessFilters } from "@/components/access/filter-bar";
-import { useAccess, useOverview } from "@/lib/client/hooks";
+import { useAccess, useFleetStatus } from "@/lib/client/hooks";
 import {
   formatBytes,
   formatCount,
@@ -154,17 +154,17 @@ export function AccessView() {
   const filters = React.useMemo(() => parseFilters(new URLSearchParams(spString)), [spString]);
   const apiQuery = React.useMemo(() => buildApiQuery(filters), [filters]);
   const access = useAccess(apiQuery);
-  const { data: overview } = useOverview();
+  const { data: fleetStatus } = useFleetStatus();
   const [selected, setSelected] = React.useState<AccessRowDTO | null>(null);
 
   const data = access.data;
   const nodeOptions =
     data?.nodeOptions?.length
       ? data.nodeOptions
-      : (overview?.nodes ?? []).map((n) => ({
+      : (fleetStatus?.nodes ?? []).map((n) => ({
           nodeId: n.id,
           name: n.name,
-          sogaNodeIds: n.sogaNodeIds,
+          sogaNodeIds: [] as number[],
         }));
 
   const patch = React.useCallback(

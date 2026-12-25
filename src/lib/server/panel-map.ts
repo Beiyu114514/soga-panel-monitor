@@ -35,9 +35,10 @@ export async function fetchNodeList() {
   return callTool("node.list", {}, listSchema(NodeSchema), { cacheMs: 60_000 });
 }
 
-export async function fetchInstancesForNode(nodeId: number) {
+export async function fetchInstancesForNode(nodeId: number, fresh = false) {
   const { data, at } = await callTool("instance.list", { node_id: nodeId }, listSchema(InstanceSchema), {
     cacheMs: INSTANCE_TTL,
+    fresh,
   });
   return { instances: data.list, at };
 }
@@ -56,7 +57,7 @@ export async function fetchPanelSnapshot(opts: { fresh?: boolean } = {}): Promis
     while (cursor < nodes.length) {
       const node = nodes[cursor++];
       try {
-        const { instances } = await fetchInstancesForNode(node.id);
+        const { instances } = await fetchInstancesForNode(node.id, Boolean(opts.fresh));
         instancesByNode.set(node.id, instances);
       } catch {
         instancesByNode.set(node.id, []);

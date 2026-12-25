@@ -225,23 +225,21 @@ export const VersionSchema = z.object({
 });
 export type Version = z.infer<typeof VersionSchema>;
 
-export const StackSchema = z
-  .object({
-    id: Num,
-    name: z.string(),
-    images: z.array(z.string()).default([]),
-    stopped: z.boolean().default(false),
-    machines: z
-      .array(
-        z.object({
-          node_id: Num,
-          state: z.string(),
-          message: z.string().default(""),
-        }),
-      )
-      .default([]),
-  })
-  .passthrough();
+export const StackSchema = z.object({
+  id: Num,
+  name: z.string(),
+  images: z.array(z.string()).default([]),
+  stopped: z.boolean().default(false),
+  machines: z
+    .array(
+      z.object({
+        node_id: Num,
+        state: z.string(),
+        message: z.string().default(""),
+      }),
+    )
+    .default([]),
+});
 export type Stack = z.infer<typeof StackSchema>;
 
 export const NodeGroupSchema = z.object({

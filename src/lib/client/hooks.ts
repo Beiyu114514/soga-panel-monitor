@@ -7,6 +7,7 @@ import type {
   AccessResponseDTO,
   AwarenessDTO,
   CollectorRunDTO,
+  FleetStatusDTO,
   HealthDTO,
   InventoryDTO,
   NodeDetailDTO,
@@ -17,6 +18,16 @@ import type {
   StorageDTO,
 } from "@/lib/shared/dto";
 
+
+export function useFleetStatus() {
+  const { refreshMs } = usePrefs();
+  return useQuery({
+    queryKey: ["fleet-status"],
+    queryFn: ({ signal }) => apiGet<FleetStatusDTO>("/api/status", signal),
+    refetchInterval: refreshMs,
+    placeholderData: keepPreviousData,
+  });
+}
 
 export function useOverview() {
   const { refreshMs } = usePrefs();

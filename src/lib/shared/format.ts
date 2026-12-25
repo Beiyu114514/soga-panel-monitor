@@ -5,7 +5,8 @@ const BYTE_UNITS = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
 /** Capacity uses 1024-based units and always labels them explicitly (GiB, MiB/s). */
 export function formatBytes(bytes: number | null | undefined, opts: { space?: boolean } = {}): string {
   if (bytes == null || !Number.isFinite(bytes) || bytes < 0) return "—";
-  if (bytes < 1024) return `${Math.round(bytes)}${opts.space ? " " : " "}B`;
+  const sep = opts.space === false ? "" : " ";
+  if (bytes < 1024) return `${Math.round(bytes)}${sep}B`;
   let value = bytes;
   let unit = 0;
   while (value >= 1024 && unit < BYTE_UNITS.length - 1) {
@@ -13,7 +14,7 @@ export function formatBytes(bytes: number | null | undefined, opts: { space?: bo
     unit++;
   }
   const digits = value >= 100 ? 1 : value >= 10 ? 1 : 2;
-  return `${value.toFixed(digits)} ${BYTE_UNITS[unit]}`;
+  return `${value.toFixed(digits)}${sep}${BYTE_UNITS[unit]}`;
 }
 
 export function formatRate(bytesPerSecond: number | null | undefined): string {

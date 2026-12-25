@@ -11,8 +11,9 @@ describe("parseSogaNodeIds", () => {
     expect(parseSogaNodeIds("nodes=65, 87")).toEqual([65, 87]);
     expect(parseSogaNodeIds("nodes=vless:4")).toEqual([4]);
   });
-  it("deduplicates and ignores malformed values", () => {
+  it("deduplicates and ignores malformed values and inline comments", () => {
     expect(parseSogaNodeIds("node_id=1,1,2\nnodes=tx:2,3")).toEqual([1, 2, 3]);
+    expect(parseSogaNodeIds("node_id=65 # old 42\nnodes=vless:7 # backup 99")).toEqual([7, 65]);
     expect(parseSogaNodeIds("node_id=abc\nnodes=x:y")).toEqual([]);
     expect(parseSogaNodeIds("")).toEqual([]);
   });
@@ -45,6 +46,28 @@ describe("redactConfigLines", () => {
     expect(byKey.dns_strategy.masked).toBe(false);
     expect(byKey.node_id.value).toBe("35");
     expect(lines.some((l) => l.value === "ZNfL0pir")).toBe(false);
+  });
+
+  it("masks dsn/pass/cookie keys and URLs containing embedded credentials", () => {
+    const lines = redactConfigLines(
+      [
+        "db_pass=topsecret",
+        "mysql_dsn=root:pw@tcp(127.0.0.1:3306)/soga",
+        "session_cookie=abc123",
+        "redis_url=redis://:pw@127.0.0.1:6379/0",
+        "webapi_url=https://admin:hunter2@panel.example.com",
+        "email=ops@example.com",
+        "bypass=true",
+      ].join("\n"),
+    );
+    const byKey = Object.fromEntries(lines.map((l) => [l.key, l]));
+    expect(byKey.db_pass.masked).toBe(true);
+    expect(byKey.mysql_dsn.masked).toBe(true);
+    expect(byKey.session_cookie.masked).toBe(true);
+    expect(byKey.redis_url.masked).toBe(true);
+    expect(byKey.webapi_url.masked).toBe(true);
+    expect(byKey.email.masked).toBe(false);
+    expect(byKey.bypass.masked).toBe(false);
   });
 
   it("keeps blank and non key-value lines safely", () => {

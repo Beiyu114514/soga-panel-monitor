@@ -1,5 +1,5 @@
 import { runCollectorNow } from "@/lib/server/collector";
-import { jsonOk } from "@/lib/server/http";
+import { guardMutation, jsonOk } from "@/lib/server/http";
 import { isDemoMode } from "@/lib/server/demo";
 
 export const dynamic = "force-dynamic";
@@ -7,6 +7,8 @@ export const dynamic = "force-dynamic";
 const g = globalThis as unknown as { __sogaLastManualRun?: number };
 
 export async function POST(req: Request) {
+  const blocked = guardMutation(req);
+  if (blocked) return blocked;
   if (isDemoMode()) {
     return jsonOk({ ok: false, collected: 0, failed: 0, note: "演示环境为只读，采集器由服务端调度", nextRunAt: 0 }, { status: 403 });
   }

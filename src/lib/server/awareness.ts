@@ -33,6 +33,8 @@ type CandidateRow = {
   up: number;
   down: number;
   tracker_conns: number;
+  malware_conns: number;
+  phishing_conns: number;
   last_bucket: number;
 };
 
@@ -134,31 +136,66 @@ export function getAwareness(query: AwarenessQuery, now = Date.now()): Awareness
   }));
 
   // ── User ranking ─────────────────────────────────────────────────────────
-  const where = ["bucket_ts >= ?", "bucket_ts < ?"];
-  const params: SqlParam[] = [from, to];
-  if (query.search) {
-    if (/^\d{1,12}$/.test(query.search)) {
-      where.push("user_id = ?");
-      params.push(Number(query.search));
-    } else if (/^\d{1,3}(?:\.\d{1,3}){1,3}$/.test(query.search) || query.search.includes(":")) {
-      where.push("user_ip LIKE ? ESCAPE '\\'");
-      params.push(`${escapeLike(query.search)}%`);
-    } else {
-      where.push("host LIKE ? ESCAPE '\\'");
-      params.push(`%${escapeLike(query.search.toLowerCase())}%`);
+  // When searching by IP or host, resolve matching users first and then
+  // aggregate each matched user's full-window metrics so trackerShare,
+  // distinctHosts and trackerDomains stay on a consistent scope.
+  const candidateSelect = `SELECT user_id, COUNT(*) AS conns, COALESCE(SUM(up),0) AS up, COALESCE(SUM(down),0) AS down,
+              COALESCE(SUM(tracker),0) AS tracker_conns,
+              COALESCE(SUM(CASE WHEN tracker = 1 AND category = 'malware' THEN 1 ELSE 0 END),0) AS malware_conns,
+              COALESCE(SUM(CASE WHEN tracker = 1 AND category = 'phishing' THEN 1 ELSE 0 END),0) AS phishing_conns,
+              MAX(bucket_ts) AS last_bucket
+       FROM samples`;
+  let candidates: CandidateRow[] = [];
+  if (!query.search) {
+    candidates = db
+      .prepare(
+        `${candidateSelect}
+         WHERE bucket_ts >= ? AND bucket_ts < ?
+         GROUP BY user_id
+         HAVING SUM(tracker) > 0
+         ORDER BY tracker_conns DESC, conns DESC
+         LIMIT 300`,
+      )
+      .all(from, to) as unknown as CandidateRow[];
+  } else if (/^\d{1,12}$/.test(query.search)) {
+    candidates = db
+      .prepare(
+        `${candidateSelect}
+         WHERE bucket_ts >= ? AND bucket_ts < ? AND user_id = ?
+         GROUP BY user_id
+         HAVING SUM(tracker) > 0`,
+      )
+      .all(from, to, Number(query.search)) as unknown as CandidateRow[];
+  } else {
+    const isIp = /^\d{1,3}(?:\.\d{1,3}){1,3}$/.test(query.search) || query.search.includes(":");
+    const matchClause = isIp ? "user_ip LIKE ? ESCAPE '\\'" : "host LIKE ? ESCAPE '\\'";
+    const matchParam: SqlParam = isIp
+      ? `${escapeLike(query.search)}%`
+      : `%${escapeLike(query.search.toLowerCase())}%`;
+    const matchedIds = (
+      db
+        .prepare(
+          `SELECT DISTINCT user_id FROM samples
+           WHERE bucket_ts >= ? AND bucket_ts < ? AND ${matchClause}
+           LIMIT 2000`,
+        )
+        .all(from, to, matchParam) as { user_id: number }[]
+    ).map((r) => n(r.user_id));
+
+    for (const part of chunks(matchedIds, 200)) {
+      const partRows = db
+        .prepare(
+          `${candidateSelect}
+           WHERE bucket_ts >= ? AND bucket_ts < ? AND user_id IN (${placeholders(part.length)})
+           GROUP BY user_id
+           HAVING SUM(tracker) > 0`,
+        )
+        .all(from, to, ...part) as unknown as CandidateRow[];
+      candidates.push(...partRows);
     }
+    candidates.sort((a, b) => n(b.tracker_conns) - n(a.tracker_conns) || n(b.conns) - n(a.conns));
+    candidates = candidates.slice(0, 300);
   }
-  const candidates = db
-    .prepare(
-      `SELECT user_id, COUNT(*) AS conns, COALESCE(SUM(up),0) AS up, COALESCE(SUM(down),0) AS down,
-              COALESCE(SUM(tracker),0) AS tracker_conns, MAX(bucket_ts) AS last_bucket
-       FROM samples WHERE ${where.join(" AND ")}
-       GROUP BY user_id
-       HAVING SUM(tracker) > 0
-       ORDER BY tracker_conns DESC, conns DESC
-       LIMIT 300`,
-    )
-    .all(...params) as unknown as CandidateRow[];
 
   const candidateIds = candidates.map((c) => c.user_id);
   const detailMap = new Map<number, DetailRow>();
@@ -186,6 +223,10 @@ export function getAwareness(query: AwarenessQuery, now = Date.now()): Awareness
       distinctHosts: d.hosts,
       up: n(c.up),
       down: n(c.down),
+      categories: {
+        malware: n(c.malware_conns),
+        phishing: n(c.phishing_conns),
+      },
     });
     return { row: c, detail: d, risk };
   });
@@ -204,7 +245,10 @@ export function getAwareness(query: AwarenessQuery, now = Date.now()): Awareness
   const nodeMap = new Map<number, number[]>();
   const domainMap = new Map<number, AwarenessDomainDTO[]>();
   const categoryMap = new Map<number, Map<string, number>>();
-  const recentRows = new Map<number, { bucket: number; conns: number; up: number; down: number; tracker: number; td: number; hosts: number }[]>();
+  const recentRows = new Map<
+    number,
+    { bucket: number; conns: number; up: number; down: number; tracker: number; malware: number; phishing: number; td: number; hosts: number }[]
+  >();
   const recent10 = new Map<number, { tracker: number; domains: number }>();
 
   for (const part of chunks(topIds, 200)) {
@@ -277,6 +321,8 @@ export function getAwareness(query: AwarenessQuery, now = Date.now()): Awareness
       .prepare(
         `SELECT user_id, bucket_ts, COUNT(*) AS conns, COALESCE(SUM(up),0) AS up, COALESCE(SUM(down),0) AS down,
                 COALESCE(SUM(tracker),0) AS tracker,
+                COALESCE(SUM(CASE WHEN tracker = 1 AND category = 'malware' THEN 1 ELSE 0 END),0) AS malware,
+                COALESCE(SUM(CASE WHEN tracker = 1 AND category = 'phishing' THEN 1 ELSE 0 END),0) AS phishing,
                 COUNT(DISTINCT CASE WHEN tracker = 1 THEN tracker_domain END) AS td,
                 COUNT(DISTINCT host) AS hosts
          FROM samples WHERE bucket_ts >= ? AND bucket_ts < ? AND user_id IN (${ph})
@@ -292,6 +338,8 @@ export function getAwareness(query: AwarenessQuery, now = Date.now()): Awareness
         up: n(r.up),
         down: n(r.down),
         tracker: n(r.tracker),
+        malware: n(r.malware),
+        phishing: n(r.phishing),
         td: n(r.td),
         hosts: n(r.hosts),
       });
@@ -325,6 +373,8 @@ export function getAwareness(query: AwarenessQuery, now = Date.now()): Awareness
     for (let start = firstBucket; start <= lastBucket; start += 60_000) {
       let conns = 0;
       let tracker = 0;
+      let malware = 0;
+      let phishing = 0;
       let up = 0;
       let down = 0;
       let td = 0;
@@ -334,6 +384,8 @@ export function getAwareness(query: AwarenessQuery, now = Date.now()): Awareness
         if (!r) continue;
         conns += r.conns;
         tracker += r.tracker;
+        malware += r.malware;
+        phishing += r.phishing;
         up += r.up;
         down += r.down;
         td = Math.max(td, r.td);
@@ -347,6 +399,7 @@ export function getAwareness(query: AwarenessQuery, now = Date.now()): Awareness
         distinctHosts: hosts,
         up,
         down,
+        categories: { malware, phishing },
       }).score;
       if (s > best) best = s;
     }

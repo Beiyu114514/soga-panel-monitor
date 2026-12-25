@@ -45,12 +45,10 @@ export function verifySessionToken(token: string | undefined | null, now = Date.
 export function checkPassword(input: string): boolean {
   const pw = password();
   if (!pw) return true;
-  const a = Buffer.from(input);
-  const b = Buffer.from(pw);
-  if (a.length !== b.length) {
-    timingSafeEqual(Buffer.from("x".repeat(32)), Buffer.from("x".repeat(32)));
-    return false;
-  }
+  // Compare fixed-length HMAC-SHA256 digests so timing never leaks password length.
+  const k = secret();
+  const a = createHmac("sha256", k).update(input).digest();
+  const b = createHmac("sha256", k).update(pw).digest();
   return timingSafeEqual(a, b);
 }
 

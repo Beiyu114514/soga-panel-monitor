@@ -63,4 +63,45 @@ describe("SQLite schema", () => {
     expect(hour.total).toBe(2);
     db.close();
   });
+
+  it("supports consistent full-window user scoring and malware/phishing counts on host search", () => {
+    const db = makeDb();
+    const bucket = 1_798_101_480_000;
+    const insert = db.prepare(
+      `INSERT OR IGNORE INTO samples
+       (start_time,end_time,finished,network,site,node_id,user_id,user_ip,host,dest_ip,dest_port,up,down,bucket_ts,tracker,category,tracker_domain)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    );
+    // User 101 has 1 malware tracker hit + 3 normal hits (including github.com)
+    insert.run(bucket + 1000, bucket + 2000, 1, "tcp", "", 35, 101, "1.2.3.4", "evil.bad.test", "9.9.9.9", 443, 100, 2000, bucket, 1, "malware", "bad.test");
+    insert.run(bucket + 2000, bucket + 3000, 1, "tcp", "", 35, 101, "1.2.3.4", "github.com", "8.8.8.8", 443, 100, 5000, bucket, 0, "other", "");
+    insert.run(bucket + 3000, bucket + 4000, 1, "tcp", "", 35, 101, "1.2.3.4", "docs.example.com", "8.8.8.8", 443, 100, 5000, bucket, 0, "other", "");
+    insert.run(bucket + 4000, bucket + 5000, 1, "tcp", "", 35, 101, "1.2.3.4", "api.example.com", "8.8.8.8", 443, 100, 5000, bucket, 0, "other", "");
+
+    // Searching by non-tracker host "github.com" resolves user 101 and keeps full-window metrics.
+    const matchedIds = (
+      db
+        .prepare("SELECT DISTINCT user_id FROM samples WHERE bucket_ts >= ? AND bucket_ts < ? AND host LIKE ? ESCAPE '\\'")
+        .all(bucket, bucket + 60_000, "%github.com%") as { user_id: number }[]
+    ).map((r) => r.user_id);
+    expect(matchedIds).toEqual([101]);
+
+    const agg = db
+      .prepare(
+        `SELECT user_id, COUNT(*) AS conns, COALESCE(SUM(tracker),0) AS tracker_conns,
+                COALESCE(SUM(CASE WHEN tracker = 1 AND category = 'malware' THEN 1 ELSE 0 END),0) AS malware_conns,
+                COALESCE(SUM(CASE WHEN tracker = 1 AND category = 'phishing' THEN 1 ELSE 0 END),0) AS phishing_conns
+         FROM samples WHERE bucket_ts >= ? AND bucket_ts < ? AND user_id IN (?)
+         GROUP BY user_id HAVING SUM(tracker) > 0`,
+      )
+      .get(bucket, bucket + 60_000, 101) as {
+      user_id: number;
+      conns: number;
+      tracker_conns: number;
+      malware_conns: number;
+      phishing_conns: number;
+    };
+    expect(agg).toEqual({ user_id: 101, conns: 4, tracker_conns: 1, malware_conns: 1, phishing_conns: 0 });
+    db.close();
+  });
 });

@@ -119,7 +119,7 @@ export function McpSettingsForm() {
         <CardDescription className="text-xs leading-relaxed">
           保存在这里的值优先于环境变量 <code className="font-mono">SOGA_MCP_URL</code> /{" "}
           <code className="font-mono">SOGA_MCP_TOKEN</code>。认证密钥在服务端加密后写入本地 SQLite，不会回显到浏览器、日志或页面；
-          留空表示保留已保存的密钥（没有保存过则继续使用环境变量）。保存后立即断开旧连接并用新配置重连。
+          仅同源地址（协议/主机/端口不变）留空时可沿用已有密钥，更换服务器地址时需重新填写认证密钥。保存后立即断开旧连接并用新配置重连。
         </CardDescription>
         <CardAction className="flex items-center gap-1.5">
           {demo && (

@@ -30,13 +30,19 @@ function toDraft(t: Thresholds): Draft {
   };
 }
 
+function parseField(raw: string): number | null {
+  const text = raw.trim();
+  if (text === "") return null;
+  const n = Number(text);
+  if (!Number.isInteger(n) || n < 1 || n > 100) return null;
+  return n;
+}
+
 function parseDraft(d: Draft): Thresholds | null {
   const t = { ...DEFAULT_THRESHOLDS };
   for (const f of THRESHOLD_FIELDS) {
-    const raw = d[f.key].trim();
-    if (raw === "") return null;
-    const n = Number(raw);
-    if (!Number.isFinite(n) || n <= 0 || n > 100) return null;
+    const n = parseField(d[f.key]);
+    if (n == null) return null;
     t[f.key] = n;
   }
   return t;
@@ -66,25 +72,28 @@ export function ThresholdEditor({
       </CardHeader>
       <CardContent className="grid gap-3">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          {THRESHOLD_FIELDS.map((f) => (
-            <div key={f.key} className="grid gap-1.5">
-              <Label htmlFor={f.key} className="text-xs text-muted-foreground">
-                {f.label} <span className="text-[10px]">（%）</span>
-              </Label>
-              <Input
-                id={f.key}
-                type="number"
-                inputMode="numeric"
-                min={1}
-                max={100}
-                step={1}
-                value={draft[f.key]}
-                onChange={(e) => setDraft((d) => ({ ...d, [f.key]: e.target.value }))}
-                className="h-8 w-full text-xs tnum"
-                aria-invalid={invalid}
-              />
-            </div>
-          ))}
+          {THRESHOLD_FIELDS.map((f) => {
+            const fieldInvalid = parseField(draft[f.key]) == null;
+            return (
+              <div key={f.key} className="grid gap-1.5">
+                <Label htmlFor={f.key} className="text-xs text-muted-foreground">
+                  {f.label} <span className="text-[10px]">（%）</span>
+                </Label>
+                <Input
+                  id={f.key}
+                  type="number"
+                  inputMode="numeric"
+                  min={1}
+                  max={100}
+                  step={1}
+                  value={draft[f.key]}
+                  onChange={(e) => setDraft((d) => ({ ...d, [f.key]: e.target.value }))}
+                  className="h-8 w-full text-xs tnum"
+                  aria-invalid={fieldInvalid}
+                />
+              </div>
+            );
+          })}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button size="sm" className="h-8 px-3 text-xs" onClick={() => parsed && onSave(normalizeThresholds(parsed))} disabled={!dirty || invalid}>

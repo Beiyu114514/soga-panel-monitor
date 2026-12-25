@@ -100,15 +100,42 @@ async function build(query: AccessQueryDTO): Promise<AccessResponseDTO> {
 
   const where: string[] = ["bucket_ts >= ?", "bucket_ts < ?"];
   const params: SqlValue[] = [from, to];
-  let nodeMissing = false;
+  const pageSize = SAMPLE_PAGE_SIZES.includes(query.pageSize) ? query.pageSize : 50;
   if (query.nodeId != null) {
     const sogaIds = idx.byPanelNode.get(query.nodeId) ?? [];
     if (sogaIds.length === 0) {
-      nodeMissing = true;
-    } else {
-      where.push(`node_id IN (${ph(sogaIds.length)})`);
-      params.push(...sogaIds);
+      warnings.push("该节点没有绑定 soga node_id，无法从本地历史库筛选");
+      return {
+        query: { ...query, from, to, page: 1 },
+        summary: { total: 0, up: 0, down: 0 },
+        summaryApprox: true,
+        source: "sqlite",
+        rows: [],
+        page: 1,
+        pageSize,
+        maxPages: 1,
+        sample: { size: 0, hosts: [], nodes: [] },
+        nodeOptions,
+        history: {
+          coverage: {
+            samples: 0,
+            cyclesOk: 0,
+            expectedCycles,
+            firstBucket: null,
+            lastBucket: null,
+            exactMinutes: 0,
+          },
+          series: [],
+          sampleRows: 0,
+          exactMinutes: 0,
+        },
+        fetchedAt: Date.now(),
+        stale: false,
+        warnings,
+      };
     }
+    where.push(`node_id IN (${ph(sogaIds.length)})`);
+    params.push(...sogaIds);
   }
   if (query.host) {
     const host = query.host.toLowerCase();
@@ -168,11 +195,9 @@ async function build(query: AccessQueryDTO): Promise<AccessResponseDTO> {
     ? n(summaryRow.c)
     : n((db.prepare(`SELECT COUNT(*) AS c FROM samples WHERE ${whereSql}`).get(...params) as { c: number }).c);
 
-  const summary = nodeMissing
-    ? { total: 0, up: 0, down: 0 }
-    : filtersActive
-      ? { total: n(summaryRow.c), up: n(summaryRow.up), down: n(summaryRow.down) }
-      : { total: n(summaryRow.total), up: n(summaryRow.up), down: n(summaryRow.down) };
+  const summary = filtersActive
+    ? { total: n(summaryRow.c), up: n(summaryRow.up), down: n(summaryRow.down) }
+    : { total: n(summaryRow.total), up: n(summaryRow.up), down: n(summaryRow.down) };
 
   const exactMinutes = n(
     (db.prepare("SELECT COUNT(*) AS c FROM totals WHERE bucket_ts >= ? AND bucket_ts < ?").get(from, to) as { c: number }).c,
@@ -196,7 +221,6 @@ async function build(query: AccessQueryDTO): Promise<AccessResponseDTO> {
   const series = seriesRows.map((r) => ({ ts: n(r.ts), total: n(r.total), up: n(r.up), down: n(r.down) }));
 
   // Pagination is over sampled detail rows (full rows for 3 days are not stored).
-  const pageSize = SAMPLE_PAGE_SIZES.includes(query.pageSize) ? query.pageSize : 50;
   const maxPages = Math.max(1, Math.min(Math.ceil(MAX_SAMPLE_ROWS / pageSize), Math.ceil(sampleRows / pageSize)));
   const page = clamp(query.page, 1, maxPages);
   if (page !== query.page) {
@@ -265,9 +289,6 @@ async function build(query: AccessQueryDTO): Promise<AccessResponseDTO> {
     .prepare("SELECT MIN(bucket_ts) AS a, MAX(bucket_ts) AS b FROM samples WHERE bucket_ts >= ? AND bucket_ts < ?")
     .get(from, to) as { a: number | null; b: number | null };
 
-  if (nodeMissing) {
-    warnings.push("该节点没有绑定 soga node_id，无法从本地历史库筛选");
-  }
   const collector = collectorStatus();
   if (collector.lastError && Date.now() - collector.lastErrorAt < 15 * 60_000) {
     warnings.push(`本地采集最近失败：${collector.lastError}`);
@@ -291,11 +312,11 @@ async function build(query: AccessQueryDTO): Promise<AccessResponseDTO> {
     summary,
     summaryApprox: filtersActive,
     source: "sqlite",
-    rows: nodeMissing ? [] : rows,
-    page: nodeMissing ? 1 : page,
+    rows,
+    page,
     pageSize,
-    maxPages: nodeMissing ? 1 : maxPages,
-    sample: { size: nodeMissing ? 0 : sampleRows, hosts: nodeMissing ? [] : hosts, nodes: nodeMissing ? [] : nodes },
+    maxPages,
+    sample: { size: sampleRows, hosts, nodes },
     nodeOptions,
     history: {
       coverage: {

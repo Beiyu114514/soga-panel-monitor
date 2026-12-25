@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { checkPassword, createSessionToken, isAuthEnabled, SESSION_COOKIE, SESSION_MAX_AGE_SEC } from "@/lib/session";
+import { extractClientIp, isHttpsRequest } from "@/lib/server/request-security";
+import { guardMutation } from "@/lib/server/http";
 
 export const dynamic = "force-dynamic";
 
@@ -11,18 +13,6 @@ const g = globalThis as unknown as G;
 const buckets: Map<string, Bucket> = (g.__loginBuckets ??= new Map());
 
 const MAX_BUCKETS = 2000;
-
-function clientIp(req: Request): string {
-  // Proxies append the peer address to the right; the left-most entry is
-  // client-controlled. Use the right-most hop so a spoofed header cannot mint
-  // a fresh rate-limit bucket per request.
-  const fwd = req.headers.get("x-forwarded-for");
-  if (fwd) {
-    const parts = fwd.split(",").map((v) => v.trim()).filter(Boolean);
-    if (parts.length > 0) return parts[parts.length - 1];
-  }
-  return req.headers.get("x-real-ip")?.trim() || "local";
-}
 
 function pruneBuckets(now: number) {
   for (const [ip, b] of buckets) if (now > b.resetAt) buckets.delete(ip);
@@ -51,17 +41,6 @@ function recordFailure(ip: string) {
   else b.count++;
 }
 
-function isHttps(req: Request): boolean {
-  const proto = req.headers.get("x-forwarded-proto");
-  if (proto) return proto.split(",")[0].trim() === "https";
-  if (process.env.FORCE_HTTPS === "1") return true;
-  try {
-    return new URL(req.url).protocol === "https:";
-  } catch {
-    return false;
-  }
-}
-
 function readPassword(body: unknown): string {
   if (!body || typeof body !== "object") return "";
   const value = (body as Record<string, unknown>).p;
@@ -69,8 +48,10 @@ function readPassword(body: unknown): string {
 }
 
 export async function POST(req: Request) {
+  const blocked = guardMutation(req, { requireJson: true });
+  if (blocked) return blocked;
   if (!isAuthEnabled()) return NextResponse.json({ ok: true });
-  const ip = clientIp(req);
+  const ip = extractClientIp(req);
   if (rateLimited(ip)) {
     return NextResponse.json({ error: "尝试次数过多，请 10 分钟后再试" }, { status: 429 });
   }
@@ -91,7 +72,7 @@ export async function POST(req: Request) {
     value: createSessionToken(),
     httpOnly: true,
     sameSite: "lax",
-    secure: isHttps(req),
+    secure: isHttpsRequest(req),
     path: "/",
     maxAge: SESSION_MAX_AGE_SEC,
   });

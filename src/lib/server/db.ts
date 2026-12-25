@@ -114,18 +114,20 @@ export function setMeta(key: string, value: string) {
 export function ensureTrackerDomains(): { count: number; loaded: boolean; error: string | null } {
   const db = openDb();
   const file = trackerFilePath();
+  const existing = (db.prepare("SELECT COUNT(*) AS c FROM tracker_domains").get() as { c: number }).c;
+  const persistedStamp = g.__sogaDomainsStamp ?? (getMeta("tracker_source") === file ? getMeta("tracker_stamp") : null);
   let stamp = "missing";
   let text = "";
   try {
     const st = fs.statSync(/* turbopackIgnore: true */ file);
     stamp = `${st.mtimeMs}:${st.size}`;
-    if (g.__sogaDomainsStamp !== stamp) text = fs.readFileSync(/* turbopackIgnore: true */ file, "utf8");
+    if (persistedStamp === stamp && existing > 0) {
+      g.__sogaDomainsStamp = stamp;
+      return { count: existing, loaded: false, error: null };
+    }
+    text = fs.readFileSync(/* turbopackIgnore: true */ file, "utf8");
   } catch {
     stamp = "missing";
-  }
-  const existing = (db.prepare("SELECT COUNT(*) AS c FROM tracker_domains").get() as { c: number }).c;
-  if (g.__sogaDomainsStamp === stamp && existing > 0) {
-    return { count: existing, loaded: false, error: null };
   }
   if (stamp === "missing" || !text) {
     return { count: existing, loaded: false, error: existing === 0 ? `找不到公开域名库文件 ${file}` : null };
@@ -182,7 +184,7 @@ export type TrackerMatch = { category: string; domain: string };
 /** Loads the domain set once per process for in-memory suffix matching. */
 const g2 = globalThis as unknown as {
   __sogaTrackerSet?: Map<string, string>;
-  __sogaTrackerVersion?: number;
+  __sogaTrackerVersion?: string;
 };
 
 export function trackerSet(): Map<string, string> {
@@ -191,7 +193,7 @@ export function trackerSet(): Map<string, string> {
     c: number;
     u: number | null;
   };
-  const version = (row.u ?? 0) * 1_000_000 + row.c;
+  const version = `${row.u ?? 0}:${row.c}`;
   if (g2.__sogaTrackerSet && g2.__sogaTrackerVersion === version) return g2.__sogaTrackerSet;
   const set = new Map<string, string>();
   for (const r of db.prepare("SELECT domain, category FROM tracker_domains").iterate() as Iterable<{

@@ -45,6 +45,7 @@ interface SogaGlobals {
   __sogaMCP?: Promise<Client>;
   __sogaCache?: Map<string, CacheEntry>;
   __sogaInflight?: Map<string, Promise<unknown>>;
+  __sogaEpoch?: number;
   __sogaGate?: Gate;
   __sogaAccessGate?: Gate;
   __sogaHealth?: Health;
@@ -193,6 +194,14 @@ function parsePayload(result: { structuredContent?: unknown; content?: unknown }
   }
 }
 
+function isReconnectableTransportError(err: unknown): boolean {
+  if (err instanceof SogaToolError) return false;
+  const msg = err instanceof Error ? err.message : String(err);
+  // Avoid tearing down the shared session or double-loading upstream on timeout or auth failures.
+  if (/timed? ?out|abort|unauthori[sz]ed|\b401\b|\b403\b/i.test(msg)) return false;
+  return true;
+}
+
 async function invoke(name: ReadOnlyTool, args: Record<string, unknown>, timeoutMs: number): Promise<unknown> {
   const run = async () => {
     const client = await connect();
@@ -207,7 +216,7 @@ async function invoke(name: ReadOnlyTool, args: Record<string, unknown>, timeout
         result = await run();
       } catch (err) {
         // A dropped session surfaces as a transport error: reconnect once.
-        if (name !== "access_log.query") throw err;
+        if (!isReconnectableTransportError(err)) throw err;
         await resetConnection();
         result = await run();
       }
@@ -227,7 +236,9 @@ async function invoke(name: ReadOnlyTool, args: Record<string, unknown>, timeout
       if (!(err instanceof SogaToolError)) {
         health.lastErrorAt = Date.now();
         health.lastError = `${name}: ${err instanceof Error ? err.message : String(err)}`;
-        await resetConnection();
+        if (isReconnectableTransportError(err)) {
+          await resetConnection();
+        }
       }
       throw err;
     }
@@ -274,20 +285,24 @@ export async function callTool<S extends z.ZodTypeAny>(
   }
   let p = inflight.get(cacheKey) as Promise<z.infer<S>> | undefined;
   if (!p || options.fresh) {
-    p = invokeWithRetry(name, args, options.timeoutMs ?? 25_000)
+    const reqEpoch = g.__sogaEpoch ?? 0;
+    const next = invokeWithRetry(name, args, options.timeoutMs ?? 25_000)
       .then((raw) => {
         const parsed = schema.parse(raw);
-        cache.set(cacheKey, { value: parsed, at: Date.now() });
-        if (cache.size > 400) {
-          const oldest = cache.keys().next().value;
-          if (oldest) cache.delete(oldest);
+        if ((g.__sogaEpoch ?? 0) === reqEpoch) {
+          cache.set(cacheKey, { value: parsed, at: Date.now() });
+          if (cache.size > 400) {
+            const oldest = cache.keys().next().value;
+            if (oldest) cache.delete(oldest);
+          }
         }
         return parsed;
       })
       .finally(() => {
-        inflight.delete(cacheKey);
+        if (inflight.get(cacheKey) === next) inflight.delete(cacheKey);
       });
-    inflight.set(cacheKey, p);
+    p = next;
+    inflight.set(cacheKey, next);
   }
   try {
     const data = await p;
@@ -303,7 +318,9 @@ export async function callTool<S extends z.ZodTypeAny>(
 }
 
 export function clearToolCache() {
+  g.__sogaEpoch = (g.__sogaEpoch ?? 0) + 1;
   cache.clear();
+  inflight.clear();
 }
 
 /**
@@ -311,6 +328,7 @@ export function clearToolCache() {
  * next call reconnects with the new configuration.
  */
 export async function resetMcpConnection() {
+  g.__sogaEpoch = (g.__sogaEpoch ?? 0) + 1;
   cache.clear();
   inflight.clear();
   await resetConnection();

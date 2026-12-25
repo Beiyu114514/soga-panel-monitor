@@ -5,6 +5,7 @@ type Entry = { value: unknown; at: number };
 interface MemoGlobals {
   __sogaMemo?: Map<string, Entry>;
   __sogaMemoInflight?: Map<string, Promise<unknown>>;
+  __sogaMemoEpoch?: number;
 }
 
 const g = globalThis as unknown as MemoGlobals;
@@ -28,20 +29,24 @@ export async function memo<T>(
     return { data: hit.value as T, at: hit.at, stale: false };
   }
   let p = inflight.get(key) as Promise<T> | undefined;
-  if (!p) {
-    p = fn()
+  if (!p || opts.fresh) {
+    const reqEpoch = g.__sogaMemoEpoch ?? 0;
+    const next = fn()
       .then((value) => {
-        store.set(key, { value, at: Date.now() });
-        if (store.size > 300) {
-          const oldest = store.keys().next().value;
-          if (oldest) store.delete(oldest);
+        if ((g.__sogaMemoEpoch ?? 0) === reqEpoch) {
+          store.set(key, { value, at: Date.now() });
+          if (store.size > 300) {
+            const oldest = store.keys().next().value;
+            if (oldest) store.delete(oldest);
+          }
         }
         return value;
       })
       .finally(() => {
-        inflight.delete(key);
+        if (inflight.get(key) === next) inflight.delete(key);
       });
-    inflight.set(key, p);
+    p = next;
+    inflight.set(key, next);
   }
   try {
     const data = await p;
@@ -54,5 +59,7 @@ export async function memo<T>(
 }
 
 export function clearMemo() {
+  g.__sogaMemoEpoch = (g.__sogaMemoEpoch ?? 0) + 1;
   store.clear();
+  inflight.clear();
 }

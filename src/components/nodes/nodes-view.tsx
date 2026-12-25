@@ -27,12 +27,20 @@ type SortKey = "default" | "name" | "cpu" | "mem" | "disk" | "down" | "report";
 
 export function NodesView() {
   const sp = useSearchParams();
-  const initialFilter = sp.get("filter") === "attention" ? "attention" : "all";
+  const urlFilter: StatusFilter = sp.get("filter") === "attention" ? "attention" : "all";
   const { data, isError, error, refetch } = useOverview();
   const { prefs } = usePrefs();
   const now = useNow();
   const [q, setQ] = React.useState("");
-  const [status, setStatus] = React.useState<StatusFilter>(initialFilter);
+  const [statusState, setStatusState] = React.useState<{ base: StatusFilter; value: StatusFilter }>({
+    base: urlFilter,
+    value: urlFilter,
+  });
+  const status = statusState.base === urlFilter ? statusState.value : urlFilter;
+  const setStatus = React.useCallback(
+    (next: StatusFilter) => setStatusState({ base: urlFilter, value: next }),
+    [urlFilter],
+  );
   const [sort, setSort] = React.useState<SortKey>("default");
   const clock = now || data?.generatedAt || 0;
 

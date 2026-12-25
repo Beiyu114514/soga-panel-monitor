@@ -17,6 +17,8 @@ describe("formatBytes", () => {
     expect(formatBytes(1536)).toBe("1.50 KiB");
     expect(formatBytes(1024 * 1024)).toBe("1.00 MiB");
     expect(formatBytes(109_729_721_054)).toBe("102.2 GiB");
+    expect(formatBytes(512, { space: false })).toBe("512B");
+    expect(formatBytes(1024, { space: false })).toBe("1.00KiB");
   });
   it("handles null, negative and non-finite values", () => {
     expect(formatBytes(null)).toBe("—");

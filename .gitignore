@@ -41,10 +41,12 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 
-# local SQLite history
+# local SQLite history & MCP credential encryption key
 /data/*.db
 /data/*.db-*
 data/*.db
 data/*.db-*
+data/.mcp-key
+**/.mcp-key
 # local demo instance (generated credentials + synthetic history)
 /.demo/

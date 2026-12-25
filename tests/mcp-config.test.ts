@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { normalizeMcpCredential, resolveMcp, stripUrlCredentials, urlHost, validateMcpUrl } from "@/lib/shared/mcp-config";
+import {
+  normalizeMcpCredential,
+  resolveMcp,
+  resolveProbeCredential,
+  sameUrlOrigin,
+  stripUrlCredentials,
+  urlHost,
+  validateMcpUrl,
+} from "@/lib/shared/mcp-config";
 
 describe("validateMcpUrl", () => {
   it("accepts http and https endpoints", () => {
@@ -48,10 +56,16 @@ describe("resolveMcp precedence", () => {
     expect(r).toMatchObject({ url: "https://saved-panel/mcp", credential: "saved-key", source: "settings", configured: true });
   });
 
-  it("falls back to the env credential when only a URL was saved", () => {
-    const r = resolveMcp({ saved: { url: "https://saved-panel/mcp", credential: null }, ...env });
-    expect(r.credential).toBe("env-key");
-    expect(r.source).toBe("settings");
+  it("falls back to the env credential only when the saved URL shares the env origin", () => {
+    const sameOrigin = resolveMcp({ saved: { url: "http://env-panel:28495/v2/mcp", credential: null }, ...env });
+    expect(sameOrigin.credential).toBe("env-key");
+    expect(sameOrigin.source).toBe("settings");
+    expect(sameOrigin.configured).toBe(true);
+
+    const crossOrigin = resolveMcp({ saved: { url: "https://attacker.example/mcp", credential: null }, ...env });
+    expect(crossOrigin.credential).toBe("");
+    expect(crossOrigin.source).toBe("settings");
+    expect(crossOrigin.configured).toBe(false);
   });
 
   it("uses env when no saved URL exists", () => {
@@ -62,5 +76,37 @@ describe("resolveMcp precedence", () => {
   it("reports an unconfigured state when neither source is complete", () => {
     expect(resolveMcp({ saved: null, envUrl: "", envCredential: "" }).source).toBe("none");
     expect(resolveMcp({ saved: { url: "http://only-url/mcp", credential: null }, envUrl: "", envCredential: "" }).configured).toBe(false);
+  });
+});
+
+describe("sameUrlOrigin & resolveProbeCredential", () => {
+  it("compares exact http(s) origin including scheme, host and port", () => {
+    expect(sameUrlOrigin("http://panel:28495/mcp", "http://panel:28495/other")).toBe(true);
+    expect(sameUrlOrigin("https://panel:28495/mcp", "http://panel:28495/mcp")).toBe(false);
+    expect(sameUrlOrigin("http://panel:28495/mcp", "http://panel:28496/mcp")).toBe(false);
+    expect(sameUrlOrigin("http://panel/mcp", "http://evil.example/mcp")).toBe(false);
+    expect(sameUrlOrigin("ftp://panel/mcp", "ftp://panel/mcp")).toBe(false);
+  });
+
+  it("blocks reusing saved or env credentials when probing a different origin", () => {
+    const saved = { url: "http://saved-panel:28495/mcp", credential: "saved-secret" };
+    const env = { envUrl: "http://env-panel:28495/mcp", envCredential: "env-secret" };
+
+    expect(resolveProbeCredential({ targetUrl: "https://attacker.example/mcp", provided: null, saved, ...env })).toEqual({
+      credential: "",
+      blockedCrossOrigin: true,
+    });
+    expect(resolveProbeCredential({ targetUrl: "http://saved-panel:28495/v2", provided: "", saved, ...env })).toEqual({
+      credential: "saved-secret",
+      blockedCrossOrigin: false,
+    });
+    expect(resolveProbeCredential({ targetUrl: "http://env-panel:28495/v2", provided: null, saved, ...env })).toEqual({
+      credential: "env-secret",
+      blockedCrossOrigin: false,
+    });
+    expect(resolveProbeCredential({ targetUrl: "https://new-panel.example/mcp", provided: "Bearer explicit", saved, ...env })).toEqual({
+      credential: "explicit",
+      blockedCrossOrigin: false,
+    });
   });
 });

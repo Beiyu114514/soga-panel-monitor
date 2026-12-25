@@ -140,6 +140,22 @@ export type AccessHourDTO = {
   stale: boolean;
 };
 
+export type FleetStatusNodeDTO = {
+  id: number;
+  name: string;
+  online: boolean;
+};
+
+export type FleetStatusDTO = {
+  generatedAt: number;
+  panelTime: number;
+  panelVersion: string;
+  nodesOnline: number;
+  nodesTotal: number;
+  nodes: FleetStatusNodeDTO[];
+  stale: boolean;
+};
+
 export type OverviewDTO = {
   generatedAt: number;
   panelTime: number;
@@ -282,6 +298,7 @@ export type InventoryDTO = {
   stacks: Stack[];
   groups: NodeGroup[];
   fetchedAt: number;
+  warnings?: string[];
 };
 
 export type HealthDTO = {
@@ -407,6 +424,8 @@ export type AwarenessDTO = {
   topDomains: AwarenessDomainDTO[];
   collector: CollectorStatusDTO;
   trackerList: { count: number };
+  /** Optional soga node_id -> panel node name map for display. */
+  nodeNames?: Record<string, string>;
   warnings: string[];
 };
 

@@ -1,12 +1,16 @@
 node_modules
 .next
 .git
-.env.local
-.env.*.local
+.env
+.env.*
+!.env.example
+.demo
 screenshots
 scripts
 tests
 *.md
-# local SQLite history / runtime data
+# local SQLite history / runtime data & encryption keys
 data/*.db
 data/*.db-*
+data/.mcp-key
+**/.mcp-key

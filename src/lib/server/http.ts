@@ -1,12 +1,22 @@
 import "server-only";
 import { NextResponse } from "next/server";
 import { errorPayload, isSogaError } from "@/lib/mcp/client";
+import { verifyMutationRequest } from "@/lib/server/request-security";
 
 export function jsonOk<T>(data: T, init?: ResponseInit) {
   return NextResponse.json(data, {
     ...init,
     headers: { "Cache-Control": "no-store", ...(init?.headers ?? {}) },
   });
+}
+
+export function guardMutation(req: Request, opts?: { requireJson?: boolean }): NextResponse | null {
+  const check = verifyMutationRequest(req, opts);
+  if (check.ok) return null;
+  return NextResponse.json(
+    { error: { code: check.code, message: check.message } },
+    { status: check.status, headers: { "Cache-Control": "no-store" } },
+  );
 }
 
 export function jsonError(err: unknown) {

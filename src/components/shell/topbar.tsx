@@ -20,14 +20,14 @@ import { CommandMenu } from "@/components/shell/command-menu";
 import { RefreshControls } from "@/components/shell/refresh-controls";
 import { ThemeToggle } from "@/components/shell/theme-toggle";
 import { activeNav } from "@/components/shell/nav";
-import { useOverview } from "@/lib/client/hooks";
+import { useFleetStatus } from "@/lib/client/hooks";
 import { apiPost } from "@/lib/client/api";
 
 export function Topbar({ authEnabled }: { authEnabled: boolean }) {
   const pathname = usePathname();
   const router = useRouter();
   const active = activeNav(pathname);
-  const overview = useOverview();
+  const status = useFleetStatus();
   const fetching = useIsFetching() > 0;
   const nodeMatch = /^\/nodes\/(\d+)/.exec(pathname);
 
@@ -70,7 +70,7 @@ export function Topbar({ authEnabled }: { authEnabled: boolean }) {
             </>
           }
         />
-        <RefreshControls updatedAt={overview.dataUpdatedAt} fetching={fetching} />
+        <RefreshControls updatedAt={status.dataUpdatedAt} fetching={fetching} />
         <ThemeToggle />
         {authEnabled && (
           <DropdownMenu>
