@@ -42,6 +42,7 @@ type CandidateRow = {
 
 type DetailRow = {
   tracker_domains: number;
+  high_risk_domains: number;
   hosts: number;
 };
 
@@ -208,18 +209,23 @@ export function getAwareness(query: AwarenessQuery, now = Date.now()): Awareness
       .prepare(
         `SELECT user_id,
                 COUNT(DISTINCT CASE WHEN tracker = 1 THEN tracker_domain END) AS tracker_domains,
+                COUNT(DISTINCT CASE WHEN tracker = 1 AND category IN ('malware','phishing','fraud','scam') THEN tracker_domain END) AS high_risk_domains,
                 COUNT(DISTINCT host) AS hosts
          FROM samples WHERE bucket_ts >= ? AND bucket_ts < ? AND user_id IN (${placeholders(part.length)})
          GROUP BY user_id`,
       )
       .all(from, to, ...part) as Record<string, unknown>[];
     for (const r of rows) {
-      detailMap.set(n(r.user_id), { tracker_domains: n(r.tracker_domains), hosts: n(r.hosts) });
+      detailMap.set(n(r.user_id), {
+        tracker_domains: n(r.tracker_domains),
+        high_risk_domains: n(r.high_risk_domains),
+        hosts: n(r.hosts),
+      });
     }
   }
 
   const scored = candidates.map((c) => {
-    const d = detailMap.get(c.user_id) ?? { tracker_domains: 0, hosts: 0 };
+    const d = detailMap.get(c.user_id) ?? { tracker_domains: 0, high_risk_domains: 0, hosts: 0 };
     const risk = scoreRisk({
       connections: n(c.conns),
       trackerConnections: n(c.tracker_conns),
@@ -227,6 +233,7 @@ export function getAwareness(query: AwarenessQuery, now = Date.now()): Awareness
       distinctHosts: d.hosts,
       up: n(c.up),
       down: n(c.down),
+      highRiskDomains: d.high_risk_domains,
       categories: {
         malware: n(c.malware_conns),
         phishing: n(c.phishing_conns),
@@ -264,6 +271,7 @@ export function getAwareness(query: AwarenessQuery, now = Date.now()): Awareness
       fraud: number;
       scam: number;
       td: number;
+      highRiskTd: number;
       hosts: number;
     }[]
   >();
@@ -344,6 +352,7 @@ export function getAwareness(query: AwarenessQuery, now = Date.now()): Awareness
                 COALESCE(SUM(CASE WHEN tracker = 1 AND category = 'fraud' THEN 1 ELSE 0 END),0) AS fraud,
                 COALESCE(SUM(CASE WHEN tracker = 1 AND category = 'scam' THEN 1 ELSE 0 END),0) AS scam,
                 COUNT(DISTINCT CASE WHEN tracker = 1 THEN tracker_domain END) AS td,
+                COUNT(DISTINCT CASE WHEN tracker = 1 AND category IN ('malware','phishing','fraud','scam') THEN tracker_domain END) AS high_risk_td,
                 COUNT(DISTINCT host) AS hosts
          FROM samples WHERE bucket_ts >= ? AND bucket_ts < ? AND user_id IN (${ph})
          GROUP BY user_id, bucket_ts ORDER BY user_id, bucket_ts`,
@@ -363,6 +372,7 @@ export function getAwareness(query: AwarenessQuery, now = Date.now()): Awareness
         fraud: n(r.fraud),
         scam: n(r.scam),
         td: n(r.td),
+        highRiskTd: n(r.high_risk_td),
         hosts: n(r.hosts),
       });
       recentRows.set(uid, list);
@@ -402,6 +412,7 @@ export function getAwareness(query: AwarenessQuery, now = Date.now()): Awareness
       let up = 0;
       let down = 0;
       let td = 0;
+      let highRiskTd = 0;
       let hosts = 0;
       for (let m = start; m < start + windowMs && m <= lastBucket; m += 60_000) {
         const r = byMinute.get(m);
@@ -415,6 +426,7 @@ export function getAwareness(query: AwarenessQuery, now = Date.now()): Awareness
         up += r.up;
         down += r.down;
         td = Math.max(td, r.td);
+        highRiskTd = Math.max(highRiskTd, r.highRiskTd);
         hosts = Math.max(hosts, r.hosts);
       }
       if (conns === 0) continue;
@@ -425,6 +437,7 @@ export function getAwareness(query: AwarenessQuery, now = Date.now()): Awareness
         distinctHosts: hosts,
         up,
         down,
+        highRiskDomains: highRiskTd,
         categories: { malware, phishing, fraud, scam },
       }).score;
       if (s > best) best = s;

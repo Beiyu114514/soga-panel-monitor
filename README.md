@@ -137,15 +137,17 @@ docker compose up -d --build
 
 | 维度 | 上限 | 说明 |
 | --- | --- | --- |
-| 追踪连接量 | 35 | `8 + 12 × log10(1 + 追踪采样连接数)`，封顶 35 |
-| 追踪域名数 | 20 | 每个不同追踪主机 5 分 |
-| 追踪占比 | 15 | 追踪连接 / 采样连接 × 15 |
-| 连接量 | 10 | `2.5 × log10(1 + 采样连接数)` |
-| 域名分散度 | 10 | 不同主机数 / 5 |
-| 上行异常 | 5 | 上行 > 下行且上行 > 1 MiB |
-| 高风险类别 | 5 | 命中 `malware` / `phishing` / `fraud` / `scam` 类别（自定义域名库可标注） |
+| 高风险连接量 | 35 | `8 + 12 × log10(1 + malicious/phishing/fraud/scam 采样连接数)`，封顶 35 |
+| 高风险域名数 | 20 | 每个不同高风险域名 5 分，封顶 20（按 `malware` / `phishing` / `fraud` / `scam` 类别去重统计） |
+| 高风险占比 | 20 | 高风险连接 / 采样连接 × 20 |
+| 高风险类别 | 5 | 命中 `malware` / `phishing` / `fraud` / `scam` 类别 |
+| 公开库连接量 | 7 | 非高风险公开库连接：`2 + 3 × log10(1 + 连接数)`，封顶 7 |
+| 公开库域名数 | 3 | 每个不同非高风险公开库域名 1 分，封顶 3 |
+| 连接量 | 5 | `1.25 × log10(1 + 采样连接数)`，封顶 5 |
+| 域名分散度 | 3 | 不同主机数 / 10，封顶 3 |
+| 上行异常 | 2 | 上行 > 下行且上行 > 1 MiB |
 
-没有追踪命中时非追踪类维度不计分（正常用户为 0）。风险等级：≥80 严重、≥55 高风险、≥30 中风险、>0 低风险。**10 分钟最高分**是对最近 1 小时内每个 10 分钟滚动窗口重新计算评分的最大值（域名/主机去重数用分钟级最大值近似）；最近 10 分钟追踪域名 ≥3、追踪采样连接 ≥50 或 10 分钟最高分 ≥80 时标记“优先核查 / 10 分钟多 Tracker”。
+没有追踪命中时非追踪类维度不计分（正常用户为 0）。高风险类别权重合计 80 分，普通公开域名库（广告/统计等）最多 10 分，避免高流量广告追踪盖过反诈/钓鱼/恶意软件命中。风险等级：≥80 严重、≥55 高风险、≥30 中风险、>0 低风险。**10 分钟最高分**是对最近 1 小时内每个 10 分钟滚动窗口重新计算评分的最大值（域名/主机去重数用分钟级最大值近似）；最近 10 分钟追踪域名 ≥3、追踪采样连接 ≥50 或 10 分钟最高分 ≥80 时标记“优先核查 / 10 分钟多 Tracker”。
 
 **公开域名库**：`data/public-domains.txt` 由 [StevenBlack/hosts](https://github.com/StevenBlack/hosts)（MIT，合并公开广告/追踪/恶意 hosts 列表）与 [romainmarcoux/malicious-domains](https://github.com/romainmarcoux/malicious-domains)（MIT）、[phishdestroy/destroylist](https://github.com/phishdestroy/destroylist) Primary Live（MIT）、[GlobalAntiScamOrg-blocklist](https://github.com/elliotwutingfeng/GlobalAntiScamOrg-blocklist)（BSD-3-Clause）、[ShadowWhisperer/BlockLists](https://github.com/ShadowWhisperer/BlockLists)（Unlicense）合并生成，并追加内置的常见追踪/统计/归因/遥测域名与归类（`src/lib/server/tracker-categories.ts`）。金融诈骗、诈骗、钓鱼、恶意软件域名分别支持 `fraud`、`scam`、`phishing`、`malware` 类别；其中 `fraud` 进一步包含 romainmarcoux 的银行/PayPal 钓鱼子源与 ShadowWhisperer Cryptocurrency。采用后缀匹配。追加自定义域名（支持 `domain,category` 或 hosts 格式）后，下次请求会自动重新载入；也可用 `SOGA_TRACKER_LIST` 指向其他文件。
 

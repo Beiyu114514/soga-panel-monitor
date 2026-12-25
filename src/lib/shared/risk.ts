@@ -72,6 +72,8 @@ export type RiskInput = {
   down: number;
   /** tracker connections grouped by category (optional) */
   categories?: Partial<Record<TrackerCategory, number>>;
+  /** distinct high-risk (malware/phishing/fraud/scam) domains (optional; defaults to trackerDomains when high-risk hits exist) */
+  highRiskDomains?: number;
 };
 
 export type RiskBreakdownItem = {
@@ -115,67 +117,108 @@ export function scoreRisk(input: RiskInput): RiskResult {
     (sum, category) => sum + safe(input.categories?.[category] ?? 0),
     0,
   );
+  const baselineConns = Math.max(0, trackerConns - highRiskCategoryConns);
+  const highRiskShare = conns > 0 ? Math.min(1, highRiskCategoryConns / conns) : 0;
+  const highRiskDomains = Math.min(
+    trackerDomains,
+    safe(input.highRiskDomains ?? (highRiskCategoryConns > 0 ? trackerDomains : 0)),
+  );
+  const baselineDomains = Math.max(0, trackerDomains - highRiskDomains);
+
   const categoryScore = highRiskCategoryConns > 0 ? 5 : 0;
   // Non-tracker signals only amplify an existing tracker signal: a busy user
   // with no tracker hits is not "risky" in this model.
   const hasSignal = trackerConns > 0 || categoryScore > 0;
 
-  const trackerVolume = trackerConns > 0 ? Math.min(35, 8 + 12 * Math.log10(1 + trackerConns)) : 0;
-  const trackerDiversity = Math.min(20, trackerDomains * 5);
-  const trackerShareScore = Math.round(trackerShare * 15);
-  const connectionVolume = hasSignal ? Math.min(10, Math.log10(1 + conns) * 2.5) : 0;
-  const hostDiversity = hasSignal ? Math.min(10, hosts / 5) : 0;
-  const upload = hasSignal && up > 1_048_576 && down > 0 && up > down ? 5 : 0;
+  // High-risk categories (malware / phishing / fraud / scam) dominate the
+  // score. Generic public blocklist/ads/tracker hits are deliberately capped
+  // low so high-volume ad tracking cannot drown out fraud or malware signals.
+  const highRiskVolume =
+    highRiskCategoryConns > 0 ? Math.min(35, 8 + 12 * Math.log10(1 + highRiskCategoryConns)) : 0;
+  const highRiskDiversity = Math.min(20, highRiskDomains * 5);
+  const highRiskShareScore = Math.round(highRiskShare * 20);
+  const baselineVolume =
+    baselineConns > 0 ? Math.min(7, 2 + 3 * Math.log10(1 + baselineConns)) : 0;
+  const baselineDiversity = Math.min(3, baselineDomains);
+  const connectionVolume = hasSignal ? Math.min(5, Math.log10(1 + conns) * 1.25) : 0;
+  const hostDiversity = hasSignal ? Math.min(3, hosts / 10) : 0;
+  const upload = hasSignal && up > 1_048_576 && down > 0 && up > down ? 2 : 0;
 
   const breakdown: RiskBreakdownItem[] = [
     {
-      key: "trackerVolume",
-      label: "追踪连接量",
-      score: Math.round(trackerVolume),
+      key: "highRiskVolume",
+      label: "高风险连接量",
+      score: Math.round(highRiskVolume),
       max: 35,
-      detail: trackerConns > 0 ? `采样 ${trackerConns.toLocaleString("en-US")} 次命中` : "未命中追踪域名",
+      detail:
+        highRiskCategoryConns > 0
+          ? `采样 ${highRiskCategoryConns.toLocaleString("en-US")} 次恶意/钓鱼/诈骗命中`
+          : "未命中高风险类别",
     },
     {
-      key: "trackerDiversity",
-      label: "追踪域名数",
-      score: Math.round(trackerDiversity),
+      key: "highRiskDiversity",
+      label: "高风险域名数",
+      score: Math.round(highRiskDiversity),
       max: 20,
-      detail: `${trackerDomains.toLocaleString("en-US")} 个不同域名`,
+      detail: `${highRiskDomains.toLocaleString("en-US")} 个不同高风险域名`,
     },
     {
-      key: "trackerShare",
-      label: "追踪占比",
-      score: trackerShareScore,
-      max: 15,
-      detail: conns > 0 ? `${(trackerShare * 100).toFixed(1)}% 的采样连接` : "无采样连接",
-    },
-    {
-      key: "connectionVolume",
-      label: "连接量",
-      score: Math.round(connectionVolume * 10) / 10,
-      max: 10,
-      detail: `采样 ${conns.toLocaleString("en-US")} 次连接`,
-    },
-    {
-      key: "hostDiversity",
-      label: "域名分散度",
-      score: Math.round(hostDiversity * 10) / 10,
-      max: 10,
-      detail: `${hosts.toLocaleString("en-US")} 个不同主机`,
-    },
-    {
-      key: "upload",
-      label: "上行占比",
-      score: upload,
-      max: 5,
-      detail: upload > 0 ? "上行字节超过下行且大于 1 MiB" : "未见明显上行异常",
+      key: "highRiskShare",
+      label: "高风险占比",
+      score: highRiskShareScore,
+      max: 20,
+      detail:
+        conns > 0
+          ? `${(highRiskShare * 100).toFixed(1)}% 的采样连接命中高风险类别`
+          : "无采样连接",
     },
     {
       key: "category",
       label: "高风险类别",
       score: categoryScore,
       max: 5,
-      detail: highRiskCategoryConns > 0 ? `恶意/钓鱼/诈骗域名命中 ${highRiskCategoryConns} 次` : "未命中恶意/钓鱼/诈骗类别",
+      detail:
+        highRiskCategoryConns > 0
+          ? `恶意/钓鱼/诈骗域名命中 ${highRiskCategoryConns} 次`
+          : "未命中恶意/钓鱼/诈骗类别",
+    },
+    {
+      key: "blocklistVolume",
+      label: "公开库连接量",
+      score: Math.round(baselineVolume),
+      max: 7,
+      detail:
+        baselineConns > 0
+          ? `采样 ${baselineConns.toLocaleString("en-US")} 次非高风险公开库命中`
+          : "未命中非高风险公开库",
+    },
+    {
+      key: "blocklistDiversity",
+      label: "公开库域名数",
+      score: baselineDiversity,
+      max: 3,
+      detail: `${baselineDomains.toLocaleString("en-US")} 个不同非高风险域名`,
+    },
+    {
+      key: "connectionVolume",
+      label: "连接量",
+      score: Math.round(connectionVolume * 10) / 10,
+      max: 5,
+      detail: `采样 ${conns.toLocaleString("en-US")} 次连接`,
+    },
+    {
+      key: "hostDiversity",
+      label: "域名分散度",
+      score: Math.round(hostDiversity * 10) / 10,
+      max: 3,
+      detail: `${hosts.toLocaleString("en-US")} 个不同主机`,
+    },
+    {
+      key: "upload",
+      label: "上行占比",
+      score: upload,
+      max: 2,
+      detail: upload > 0 ? "上行字节超过下行且大于 1 MiB" : "未见明显上行异常",
     },
   ];
 
@@ -183,23 +226,24 @@ export function scoreRisk(input: RiskInput): RiskResult {
   const score = Math.max(0, Math.min(100, Math.round(rawTotal)));
 
   const reasons: RiskReason[] = [];
-  if (trackerConns > 0) {
-    const w = Math.round(trackerVolume + trackerDiversity + trackerShareScore);
+  if (highRiskCategoryConns > 0) {
+    const w = Math.round(highRiskVolume + highRiskDiversity + highRiskShareScore + categoryScore);
     reasons.push({
-      code: "tracker",
-      label: "追踪/广告域名",
-      detail: `命中公开域名库 ${trackerDomains} 个域名 · 采样连接 ${trackerConns} 次 · 占比 ${(trackerShare * 100).toFixed(1)}%`,
+      code: "category",
+      label: "恶意/钓鱼/诈骗类别",
+      detail: `高风险类别命中 ${highRiskCategoryConns} 次 · ${highRiskDomains} 个域名 · 占比 ${(highRiskShare * 100).toFixed(1)}%，建议优先核查`,
       weight: w,
       tone: "bad",
     });
   }
-  if (highRiskCategoryConns > 0) {
+  if (baselineConns > 0) {
+    const w = Math.round(baselineVolume + baselineDiversity);
     reasons.push({
-      code: "category",
-      label: "恶意/钓鱼/诈骗类别",
-      detail: `高风险类别命中 ${highRiskCategoryConns} 次，建议优先核查`,
-      weight: categoryScore,
-      tone: "bad",
+      code: "tracker",
+      label: "广告/追踪域名",
+      detail: `命中非高风险公开库域名 ${baselineDomains} 个 · 采样连接 ${baselineConns} 次 · 占比 ${(trackerShare * 100).toFixed(1)}%`,
+      weight: w,
+      tone: "warn",
     });
   }
   if (conns >= 20 && connectionVolume > 0) {

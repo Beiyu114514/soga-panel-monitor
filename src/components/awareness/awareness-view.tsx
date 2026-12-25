@@ -33,8 +33,42 @@ import { RiskLevelBadge, ScoreMeter, categoryLabel } from "@/components/awarenes
 import { useAwareness, useCollectorRun, useHealth } from "@/lib/client/hooks";
 import { useNow } from "@/components/shared/use-mounted";
 import { formatAgo, formatBytes, formatCount, formatDateTime, formatPercent, formatShortDateTime } from "@/lib/shared/format";
-import type { AwarenessRangeKey } from "@/lib/shared/dto";
+import type { AwarenessRangeKey, AwarenessUserDTO } from "@/lib/shared/dto";
+import { HIGH_RISK_TRACKER_CATEGORIES } from "@/lib/shared/risk";
 import { cn } from "@/lib/utils";
+
+function ReasonCategoryBadges({ categories }: { categories: AwarenessUserDTO["categories"] }) {
+  const risk = categories
+    .filter((c) => (HIGH_RISK_TRACKER_CATEGORIES as readonly string[]).includes(c.category))
+    .sort((a, b) => b.connections - a.connections);
+  if (risk.length === 0) {
+    return (
+      <>
+        <Badge
+          variant="outline"
+          className="h-5 shrink-0 gap-1 border-border bg-muted/40 px-1.5 text-[10px] font-semibold tracking-wide"
+        >
+          <span className="size-1.5 rounded-full bg-series-3" aria-hidden />
+          TRACKER
+        </Badge>
+        <span className="text-muted-foreground">公开域名库</span>
+      </>
+    );
+  }
+  return (
+    <>
+      {risk.slice(0, 2).map((c) => (
+        <Badge
+          key={c.category}
+          variant="outline"
+          className="h-5 shrink-0 border-critical/35 bg-critical/10 px-1.5 text-[10px] font-medium text-critical"
+        >
+          {categoryLabel(c.category)} {formatCount(c.connections)}
+        </Badge>
+      ))}
+    </>
+  );
+}
 
 const RANGES: { value: AwarenessRangeKey; label: string }[] = [
   { value: "1h", label: "1 小时" },
@@ -270,8 +304,8 @@ export function AwarenessView() {
                   <ShieldAlert className="size-4 text-muted-foreground" /> 用户风险排行
                 </CardTitle>
                 <CardDescription className="text-xs leading-relaxed">
-                  核查评分 = 追踪连接量（≤35）+ 追踪域名数（≤20）+ 追踪占比（≤15）+ 连接量（≤10）+ 域名分散度（≤10）+
-                  上行异常（≤5）+ 恶意/钓鱼类别（≤5）。仅列出窗口内至少命中 1 个追踪域名的用户；点击行查看判断依据。
+                  核查评分 = 高风险连接量（≤35）+ 高风险域名数（≤20）+ 高风险占比（≤20）+ 高风险类别（≤5）+ 公开库连接量（≤7）+
+                  公开库域名数（≤3）+ 连接量（≤5）+ 域名分散度（≤3）+ 上行异常（≤2）。仅列出窗口内至少命中 1 个追踪域名的用户；点击行查看判断依据。
                 </CardDescription>
               </CardHeader>
 
@@ -331,14 +365,7 @@ export function AwarenessView() {
 
                           <div className="min-w-0 space-y-1 text-[11px] leading-relaxed">
                             <p className="flex flex-wrap items-center gap-1.5">
-                              <Badge
-                                variant="outline"
-                                className="h-5 shrink-0 gap-1 border-border bg-muted/40 px-1.5 text-[10px] font-semibold tracking-wide"
-                              >
-                                <span className="size-1.5 rounded-full bg-series-3" aria-hidden />
-                                TRACKER
-                              </Badge>
-                              <span className="text-muted-foreground">公开域名库</span>
+                              <ReasonCategoryBadges categories={u.categories} />
                               {u.topDomain && (
                                 <span className="truncate font-mono text-[11px] text-foreground/90">{u.topDomain}</span>
                               )}

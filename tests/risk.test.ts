@@ -34,28 +34,56 @@ describe("scoreRisk", () => {
     const r = scoreRisk(input());
     expect(r.score).toBeGreaterThan(0);
     expect(r.score).toBeLessThanOrEqual(100);
-    expect(r.breakdown).toHaveLength(7);
+    expect(r.breakdown).toHaveLength(9);
     expect(Math.round(r.breakdown.reduce((a, b) => a + b.score, 0))).toBe(r.score);
     expect(r.reasons.some((x) => x.code === "tracker")).toBe(true);
     expect(r.trackerShare).toBeCloseTo(0.1);
   });
 
-  it("caps at 100 for heavy, diverse tracker traffic", () => {
+  it("scores heavy serious tracker traffic as critical and bounds the score", () => {
     const r = scoreRisk(
       input({
         connections: 40_000,
         trackerConnections: 40_000,
         trackerDomains: 60,
+        highRiskDomains: 60,
         distinctHosts: 500,
         up: 100 * 1024 * 1024,
         down: 1024 * 1024,
-        categories: { malware: 100, phishing: 50 },
+        categories: { malware: 30_000, phishing: 10_000 },
       }),
     );
-    expect(r.score).toBe(100);
+    expect(r.score).toBe(90);
+    expect(r.score).toBeLessThanOrEqual(100);
     expect(r.level).toBe("critical");
     expect(r.reasons.some((x) => x.code === "category")).toBe(true);
     expect(r.reasons.some((x) => x.code === "upload")).toBe(true);
+  });
+
+  it("ranks high-risk hits above a much larger public blocklist volume", () => {
+    const publicOnly = scoreRisk(
+      input({
+        connections: 1000,
+        trackerConnections: 500,
+        trackerDomains: 20,
+        distinctHosts: 100,
+        categories: { ads: 500 },
+      }),
+    );
+    const serious = scoreRisk(
+      input({
+        connections: 1000,
+        trackerConnections: 5,
+        trackerDomains: 1,
+        highRiskDomains: 1,
+        distinctHosts: 100,
+        categories: { fraud: 5 },
+      }),
+    );
+    expect(publicOnly.score).toBeLessThanOrEqual(20);
+    expect(serious.score).toBeGreaterThan(publicOnly.score);
+    expect(serious.breakdown.find((b) => b.key === "highRiskVolume")?.score).toBeGreaterThan(0);
+    expect(serious.breakdown.find((b) => b.key === "blocklistVolume")?.score).toBe(0);
   });
 
   it("does not count tracker connections above total connections for share", () => {
